@@ -37,6 +37,35 @@ double theoreticalUtilization(int window, std::size_t frameBytes, double rateBps
     return std::min(1.0, double(window) * tx / (rttMs + tx));
 }
 
+void summarizeTransfer(RunResult& r, const SenderStats& tx, const std::vector<std::uint8_t>& file,
+                       const std::vector<std::uint8_t>& received) {
+    r.spec.fileBytes = file.size();
+    r.completed = tx.completed;
+    r.sha256Sent = Sha256::hex(file);
+    r.sha256Received = Sha256::hex(received);
+    r.bytesReceived = received.size();
+    r.integrityPass = tx.completed && r.bytesReceived == file.size() && r.sha256Sent == r.sha256Received;
+
+    r.transferMs = tx.transferMs;
+    // An aborted transfer delivered nothing usable: its goodput is zero.
+    r.throughputKbps = (tx.completed && tx.transferMs > 0) ? double(file.size()) * 8.0 / tx.transferMs : 0.0;
+    r.efficiency = tx.payloadBytesSent ? double(file.size()) / double(tx.payloadBytesSent) : 0.0;
+    const std::size_t frameBytes = r.spec.arq.payloadBytes + kHeaderSize;
+    const double airtimeMs = double(tx.packets) * double(frameBytes) * 8.0 / r.linkRateBps * 1000.0;
+    r.utilization = tx.transferMs > 0 ? std::min(1.0, airtimeMs / tx.transferMs) : 0.0;
+    r.theoryUtilization = theoreticalUtilization(r.spec.arq.effectiveWindow(), frameBytes, r.linkRateBps,
+                                                 r.spec.channel.rttMs);
+    r.packets = tx.packets;
+    r.dataTx = tx.dataTransmissions;
+    r.retransmissions = tx.retransmissions;
+    r.timeouts = tx.timeouts;
+    r.acks = tx.acksReceived;
+    r.naks = tx.naksReceived;
+    r.corruptedFeedback = tx.corruptedFeedback;
+    r.meanRttMs = tx.meanRttMs;
+    r.finalRtoMs = tx.finalRtoMs;
+}
+
 RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fileOverride,
                         std::vector<std::uint8_t>* receivedOut) {
     RunResult r;
@@ -45,7 +74,6 @@ RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fi
     std::vector<std::uint8_t> generated;
     if (!fileOverride) generated = makeTestFile(spec.fileBytes, spec.seed);
     const std::vector<std::uint8_t>& file = fileOverride ? *fileOverride : generated;
-    r.spec.fileBytes = file.size();
 
     ArqConfig arqCfg = spec.arq;
     if (arqCfg.session == 0) arqCfg.session = std::uint16_t(1 + (spec.seed * 7919U + spec.repetition * 131U) % 65534U);
@@ -75,28 +103,9 @@ RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fi
 
     r.modulationUsed = channel.modulation();
     r.linkRateBps = channel.linkRateBps();
-    r.completed = tx.completed;
-    r.sha256Sent = Sha256::hex(file);
-    r.sha256Received = Sha256::hex(receiver.data());
-    r.bytesReceived = receiver.data().size();
-    r.integrityPass = tx.completed && r.bytesReceived == file.size() && r.sha256Sent == r.sha256Received;
+    summarizeTransfer(r, tx, file, receiver.data());
     if (receivedOut) *receivedOut = receiver.data();
 
-    r.transferMs = tx.transferMs;
-    // An aborted transfer delivered nothing usable: its goodput is zero.
-    r.throughputKbps = (tx.completed && tx.transferMs > 0) ? double(file.size()) * 8.0 / tx.transferMs : 0.0;  // kbit/s
-    r.efficiency = tx.payloadBytesSent ? double(file.size()) / double(tx.payloadBytesSent) : 0.0;
-    const double airtimeMs = double(tx.packets) * double(frameBytes) * 8.0 / r.linkRateBps * 1000.0;
-    r.utilization = tx.transferMs > 0 ? std::min(1.0, airtimeMs / tx.transferMs) : 0.0;
-    r.theoryUtilization = theoreticalUtilization(arqCfg.effectiveWindow(), frameBytes, r.linkRateBps, chCfg.rttMs);
-
-    r.packets = tx.packets;
-    r.dataTx = tx.dataTransmissions;
-    r.retransmissions = tx.retransmissions;
-    r.timeouts = tx.timeouts;
-    r.acks = tx.acksReceived;
-    r.naks = tx.naksReceived;
-    r.corruptedFeedback = tx.corruptedFeedback;
     const ChannelStats& cs = channel.stats();
     r.chDataDropped = cs.dataDropped;
     r.chAckDropped = cs.ackDropped;
@@ -106,8 +115,6 @@ RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fi
     r.rxCorrupted = rx.corrupted;
     r.rxDuplicates = rx.duplicates;
     r.rxOutOfOrder = rx.outOfOrder;
-    r.meanRttMs = tx.meanRttMs;
-    r.finalRtoMs = tx.finalRtoMs;
     r.lateMeanMs = cs.delivered ? double(cs.lateSumUs) / double(cs.delivered) / 1000.0 : 0.0;
     r.lateMaxMs = double(cs.lateMaxUs) / 1000.0;
     r.spinWindowMs = double(cs.spinWindowUs) / 1000.0;

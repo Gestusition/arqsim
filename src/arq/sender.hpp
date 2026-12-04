@@ -63,7 +63,7 @@ protected:
     std::vector<bool> retransmitted_;
 
 private:
-    void finHandshake();
+    void finHandshake(TimePoint deadline);
 
     UdpSocket sock_;
     const std::vector<std::uint8_t>* file_ = nullptr;

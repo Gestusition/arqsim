@@ -43,9 +43,13 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      - name: ./run --quick (build, tests, demos, 3-process UDP, sweep, conclusion)
+      - name: Run the quick preset with 10% packet loss
         shell: bash
-        run: ./run --quick 2>&1 | tee e2e.log   # detects the OS; hands over to run.ps1 on Windows
+        run: |
+          SECONDS=0
+          ./run --preset quick --loss '10%' 2>&1 | tee e2e.log
+          echo "Quick run completed in ${SECONDS}s"
+          test "$SECONDS" -le 90
       - name: Verify end-to-end results
         shell: bash
         run: |
@@ -53,12 +57,20 @@ jobs:
           check() { if grep -q "$1" e2e.log; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
           check "ALL STEPS SUCCEEDED"                        "every step of the run succeeded"
           check "all tests passed"                           "unit + end-to-end tests passed"
-          check "SHA-256 match"                              "3-process UDP transfer is bit-exact"
+          check "SHA-256 match (sw)"                         "Stop-and-Wait delivered the original image"
+          check "SHA-256 match (gbn)"                        "Go-Back-N delivered the original image"
+          check "DATA loss 10.0%, ACK loss 10.0%"            "receiver applied the terminal loss setting"
           check "BEST IN THIS RUN"                           "conclusion printed a verdict"
           check " 0 corrupted files"                         "no corrupted file in the sweep"
-          for f in out/quick/raw.csv out/quick/summary.csv out/ber.csv out/ber.svg; do
+          for f in out/quick/raw.csv out/quick/summary.csv out/comparison/report.html out/comparison/comparison.csv; do
             if [ -s "$f" ]; then echo "ok   $f written"; else echo "FAIL $f missing"; fail=1; fi
           done
+          original=assets/NationalGeographic_2572187_16x9.avif
+          for protocol in sw gbn; do
+            cmp "$original" "out/comparison/received_${protocol}.avif" || fail=1
+          done
+          receivers=$(grep -c 'Server 2 receiver process PID' e2e.log || true)
+          if [ "$receivers" -ne 2 ]; then echo "FAIL expected two receiver launches"; fail=1; fi
           n=$(find out/quick -name '*.svg' | wc -l)
           if [ "$n" -ge 1 ]; then echo "ok   $n sweep figures"; else echo "FAIL no sweep figures"; fail=1; fi
           exit $fail
@@ -80,8 +92,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - name: ./run (all presets, 1 025 runs)
-        run: ./run 2>&1 | tee e2e-full.log
+      - name: ./run --preset all (1 025 runs)
+        run: ./run --preset all 2>&1 | tee e2e-full.log
       - name: Verify the full verdict
         run: |
           grep -q "ALL STEPS SUCCEEDED" e2e-full.log

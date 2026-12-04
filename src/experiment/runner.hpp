@@ -12,6 +12,8 @@
 
 namespace arq {
 
+struct SenderStats;
+
 struct RunSpec {
     ArqConfig arq;
     ChannelConfig channel;
@@ -54,6 +56,10 @@ std::vector<std::uint8_t> makeTestFile(std::size_t bytes, std::uint32_t seed);
 
 /// Loss-free utilisation from the proposal: U = min(1, N (L/R) / (RTT + L/R)).
 double theoreticalUtilization(int window, std::size_t frameBytes, double rateBps, double rttMs);
+
+/// Fill integrity and sender metrics for any transport topology.
+void summarizeTransfer(RunResult& result, const SenderStats& sender,
+                       const std::vector<std::uint8_t>& sent, const std::vector<std::uint8_t>& received);
 
 RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fileOverride = nullptr,
                         std::vector<std::uint8_t>* receivedOut = nullptr);

@@ -57,30 +57,30 @@ The produced `build/arqsim.exe` is statically linked.
 ## Run everything with one command (Windows, Linux, macOS)
 
 ```powershell
-.\run            # Windows (PowerShell); cmd.exe: run
-.\run -Quick
-.\run -NoSweep
+.\run.cmd
+.\run.cmd -Preset quick -Loss 10%
+.\run.cmd -NoSweep
 ```
 
 ```bash
 ./run             # Linux, macOS (and Git Bash on Windows)
-./run --quick
+./run --preset quick --loss 10%
 ./run --no-sweep
 ```
 
 | Option | What runs | Time |
 |--------|-----------|------|
-| *(none)* | build, tests, every demo, then **all** experiment presets (1 025 runs) | ~8-10 min |
-| quick | same, but only the short `quick` sweep (36 runs) | ~1 min |
-| no-sweep | build, tests and demos only | ~1 min |
+| `quick` (default) | build, tests, two image transfers, quick sweep (36 short runs), conclusion | target: 90 s or less |
+| `all` | same image comparison, then the full experiment sweep (1 025 runs) | several minutes |
+| `--no-sweep` / `-NoSweep` | build, tests and two image transfers | depends on build and network settings |
 
 The script works out the OS by itself. `./run` (POSIX `sh`) runs natively on Linux and macOS; on Windows it hands over to `run.ps1`, and `run.ps1` started with PowerShell 7 on Linux/macOS hands over to `./run`.
 If CMake or a compiler is missing, it prints the install command for your platform (`apt`/`dnf`, or `xcode-select` + `brew`).
 CI runs the same script as an end-to-end test on all three platforms (see [CI/CD](#cicd)).
 
-The script builds the project, runs the tests, and runs one demo per feature:
-SW/GBN/SR, the utilisation check against theory, fixed vs adaptive RTO, burst loss, NAK, modulation and AMC, the BER table, a packet-level trace and the three-process UDP mode with SHA-256 comparison.
-It then runs the sweeps and prints every table and ASCII bar chart.
+The comparison sends the bundled image once with Stop-and-Wait and once with Go-Back-N. The `compare` command acts as Server 1 and launches `server-recv` as Server 2 for each transfer. Both protocols use the same UDP endpoints, link settings and random seed. Open `out/comparison/report.html` to see the original and received images, SHA-256 checks and performance charts.
+
+Change the default loss in `src/config.hpp` (`kPacketLoss`) or pass `-Loss` on Windows or `--loss` on Linux and macOS. This setting controls the DATA and ACK loss for both image transfers. The sweep uses the loss values defined by its preset.
 
 At the end it prints a **Conclusion** (`arqsim conclude <dir>`, written in C++), computed from the CSV files of that run (nothing is hard-coded):
 
@@ -198,7 +198,7 @@ The committed [`results/`](results/) were produced on Windows. See [Emulation ac
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | [`ci.yml`](.github/workflows/ci.yml) → **build + unit tests** | every pull request and push to `main` | builds with CMake and runs `ctest` on Ubuntu, macOS and Windows |
-| [`ci.yml`](.github/workflows/ci.yml) → **e2e** | every pull request and push to `main`, after the build | runs `./run --quick` on all three platforms and checks the output: every step succeeded, all tests passed, the 3-process UDP transfer has matching SHA-256, the sweep wrote its CSV/SVG files, 0 corrupted files, a verdict was printed. Logs and `out/` are uploaded as artifacts. |
+| [`ci.yml`](.github/workflows/ci.yml) → **e2e** | every pull request and push to `main`, after the build | runs the quick preset at 10% packet loss on all three platforms, checks the 90-second target, both receiver launches, the received images, the HTML/CSV report and the sweep outputs. Logs and `out/` are uploaded as artifacts. |
 | [`ci.yml`](.github/workflows/ci.yml) → **e2e full study** | every Monday, or by hand (*Run workflow*) | runs the complete `./run` (1 025 runs) on Ubuntu and checks the `BEST OVERALL` verdict |
 | [`release.yml`](.github/workflows/release.yml) | pushing a tag `v*` | builds and tests on all three platforms, then publishes `arqsim-<tag>-linux-x86_64.tar.gz`, `-macos-arm64.tar.gz` and `-windows-x86_64.zip` as a GitHub release |
 

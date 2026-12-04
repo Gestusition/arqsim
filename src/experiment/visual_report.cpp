@@ -253,14 +253,15 @@ table.grid tbody tr:hover td { background:#fafbfc }
 <main class="content" id="top">
 <div class="hero">
   <h1>Two-Server Protocol Comparison</h1>
-  <p class="lead">Direct UDP transfer of a real image between Server 1 (Sender) and Server 2 (Receiver) comparing <b>)HTML"
+  <p class="lead">Direct UDP transfer of a real image between separate sender and receiver processes comparing <b>)HTML"
       << htmlEscape(spec.proto1.label) << "</b> vs <b>" << htmlEscape(spec.proto2.label) << R"HTML(</b> in a single fair run per protocol.</p>
   <p class="meta">Image: <b>)HTML" << htmlEscape(spec.originalImageName) << "</b> (" << r1.spec.fileBytes
       << " bytes, " << r1.packets << " packets) &middot; Loss source: <b>" << htmlEscape(spec.lossSource) << R"HTML(</b></p>
 </div>
 
 <dl class="card stats">
-  <div><dt>Packet Loss</dt><dd>)HTML" << fmtNum(lossPct, 1) << R"HTML(%</dd></div>
+  <div><dt>DATA / ACK loss</dt><dd>)HTML" << fmtNum(lossPct, 1) << "% / "
+      << fmtNum(r1.spec.channel.ackLoss * 100.0, 1) << R"HTML(%</dd></div>
   <div><dt>RTT</dt><dd>)HTML" << fmtNum(rttMs, 0) << R"HTML( ms</dd></div>
   <div><dt>Image Size</dt><dd>)HTML" << fmtNum(double(r1.spec.fileBytes) / 1000.0, 1) << R"HTML( kB</dd></div>
   <div><dt>Packets</dt><dd>)HTML" << r1.packets << R"HTML(</dd></div>

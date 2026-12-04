@@ -292,11 +292,11 @@ SenderStats ArqSender::run(const std::vector<std::uint8_t>& file) {
     stats_.completed = true;
     stats_.meanRttMs = rto_.meanSampleMs();
     stats_.finalRtoMs = rto_.rtoMs();
-    finHandshake();
+    finHandshake(afterMs(start, cfg_.maxTimeMs));
     return stats_;
 }
 
-void ArqSender::finHandshake() {
+void ArqSender::finHandshake(TimePoint deadline) {
     Packet fin;
     fin.type = PacketType::Fin;
     fin.session = cfg_.session;
@@ -304,10 +304,10 @@ void ArqSender::finHandshake() {
     auto bytes = encode(fin);
     std::vector<std::uint8_t> buf;
     const int waitMs = std::max(20, int(rto_.rtoMs()));
-    for (int attempt = 0; attempt < 40; ++attempt) {
+    for (int attempt = 0; attempt < 40 && Clock::now() < deadline; ++attempt) {
         sock_.sendTo(bytes, cfg_.channelData);
         ARQ_TRACE("SEND", "FIN (attempt %d)", attempt + 1);
-        TimePoint until = afterMs(Clock::now(), waitMs);
+        TimePoint until = std::min(deadline, afterMs(Clock::now(), waitMs));
         while (Clock::now() < until) {
             int left = std::max(0, int(std::ceil(msBetween(Clock::now(), until))));
             if (!sock_.receive(buf, left)) break;

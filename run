@@ -1,11 +1,11 @@
 #!/bin/sh
-# One-command runner: builds arqsim, runs all tests, demonstrates two separate
-# UDP server processes transferring a real image, generates the 2-protocol visual
-# HTML comparison, and runs the ready preset sweep + conclusion (<1.5 min).
+# Builds arqsim, runs the tests, compares two protocols over a real image
+# between separate UDP processes, and runs the selected preset and conclusion.
 #
 #   ./run                 build + tests + 2-server image compare + preset 'quick' (<1.5 min)
 #   ./run --loss 10%      override packet loss from terminal
 #   ./run --preset NAME   choose preset (default: quick; use 'all' for full sweep)
+#   ./run --proto1 sw --proto2 sr --input PATH --open
 #   ./run --no-sweep      skip preset sweep
 #   ./run --jobs N        parallel experiments in the sweep
 
@@ -13,15 +13,22 @@ set -u
 ROOT=$(cd "$(dirname "$0")" && pwd)
 cd "$ROOT" || exit 1
 
-PRESET="quick"; NOSWEEP=0; JOBS=""; LOSS=""
+PRESET="quick"; NOSWEEP=0; JOBS=""; LOSS=""; OPEN=0
+PROTO1=""; PROTO2=""; WIN=""; RTT=""; IMAGE=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --quick|-q|-Quick) PRESET="quick" ;;
         --preset|-Preset) shift; PRESET="${1:-quick}" ;;
         --loss|-Loss) shift; LOSS="${1:-}" ;;
+        --proto1|-Proto1) shift; PROTO1="${1:-}" ;;
+        --proto2|-Proto2) shift; PROTO2="${1:-}" ;;
+        --win|-Win) shift; WIN="${1:-}" ;;
+        --rtt|-Rtt) shift; RTT="${1:-}" ;;
+        --input|-Image) shift; IMAGE="${1:-}" ;;
+        --open|-Open) OPEN=1 ;;
         --no-sweep|-NoSweep) NOSWEEP=1 ;;
         --jobs|-Jobs) shift; JOBS="${1:-}" ;;
-        -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (try ./run --help)"; exit 2 ;;
     esac
     shift
@@ -39,6 +46,12 @@ if [ "$OS" = Windows ] && [ -z "${ARQSIM_RUN_NATIVE:-}" ]; then
     if [ -n "$PS" ]; then
         set -- -Preset "$PRESET"
         [ -n "$LOSS" ] && set -- "$@" -Loss "$LOSS"
+        [ -n "$PROTO1" ] && set -- "$@" -Proto1 "$PROTO1"
+        [ -n "$PROTO2" ] && set -- "$@" -Proto2 "$PROTO2"
+        [ -n "$WIN" ] && set -- "$@" -Win "$WIN"
+        [ -n "$RTT" ] && set -- "$@" -Rtt "$RTT"
+        [ -n "$IMAGE" ] && set -- "$@" -Image "$IMAGE"
+        [ "$OPEN" = 1 ] && set -- "$@" -Open
         [ "$NOSWEEP" = 1 ] && set -- "$@" -NoSweep
         [ -n "$JOBS" ] && set -- "$@" -Jobs "$JOBS"
         exec "$PS" -NoProfile -ExecutionPolicy Bypass -File "$ROOT/run.ps1" "$@"
@@ -88,26 +101,19 @@ if "$TESTS"; then printf "  ${G}all tests passed${N}\n"; else fail tests; fi
 
 mkdir -p "$OUT"
 
-step "Two separate server processes over UDP: Server 1 (Sender) -> Server 2 (Receiver)"
-if [ -n "$LOSS" ]; then
-    "$EXE" server-recv --proto gbn --loss "$LOSS" --idle 30 --out "$OUT/server2_received.avif" >"$OUT/server2.log" 2>&1 &
-else
-    "$EXE" server-recv --proto gbn --idle 30 --out "$OUT/server2_received.avif" >"$OUT/server2.log" 2>&1 &
-fi
-S2=$!
-trap 'kill $S2 2>/dev/null' EXIT INT TERM
-sleep 1
-"$EXE" server-send --proto gbn --input "$ROOT/assets/NationalGeographic_2572187_16x9.avif" >"$OUT/server1.log" 2>&1 || fail "2-server sender"
-cat "$OUT/server1.log"
-wait $S2 2>/dev/null || fail "2-server receiver"
-trap - EXIT INT TERM
-cat "$OUT/server2.log"
-
-step "Two-Protocol Visual Comparison over Real Image (1 run per protocol)"
-if [ -n "$LOSS" ]; then
-    arq compare compare --loss "$LOSS" --out "$OUT/comparison"
-else
-    arq compare compare --out "$OUT/comparison"
+step "Two-Process UDP Image Comparison (1 transfer per protocol)"
+set -- compare --out "$OUT/comparison" --max-time 25
+[ -n "$LOSS" ] && set -- "$@" --loss "$LOSS"
+[ -n "$PROTO1" ] && set -- "$@" --proto1 "$PROTO1"
+[ -n "$PROTO2" ] && set -- "$@" --proto2 "$PROTO2"
+[ -n "$WIN" ] && set -- "$@" --win "$WIN"
+[ -n "$RTT" ] && set -- "$@" --rtt "$RTT"
+[ -n "$IMAGE" ] && set -- "$@" --input "$IMAGE"
+arq compare "$@"
+if [ "$OPEN" = 1 ] && [ -z "$FAILED" ]; then
+    opener=xdg-open
+    [ "$OS" = Darwin ] && opener=open
+    "$opener" "$OUT/comparison/report.html" || fail "open comparison report"
 fi
 
 if [ "$NOSWEEP" = 0 ]; then

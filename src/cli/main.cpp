@@ -3,10 +3,17 @@
 #include <atomic>
 #include <chrono>
 #include <csignal>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <iomanip>
 #include <iostream>
+#include <limits>
+#include <locale>
+#include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -16,6 +23,7 @@
 #include "arq/sender.hpp"
 #include "channel/emulator.hpp"
 #include "cli/args.hpp"
+#include "cli/child_process.hpp"
 #include "cli/conclude.hpp"
 #include "config.hpp"
 #include "core/checksum.hpp"
@@ -634,6 +642,8 @@ void writeBinaryFile(const std::string& path, const std::vector<std::uint8_t>& d
     std::ofstream f(path, std::ios::binary);
     if (!f) throw std::runtime_error("cannot write output file " + path);
     f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+    f.close();
+    if (!f) throw std::runtime_error("cannot write output file " + path);
 }
 
 std::string protoLabel(ProtocolKind p, int win) {
@@ -658,6 +668,7 @@ int cmdServerRecv(const Args& a) {
     const double rateMbps = a.num("rate-mbps", defaults::kRateMbps);
     const std::uint32_t seed = std::uint32_t(a.num("seed", 2026));
     const std::string out = a.str("out", "received_image.avif");
+    const std::string compareState = a.str("compare-state");
     const double idle = a.num("idle", 120.0) * 1000.0;
     Trace::instance().enable(a.flag("verbose"));
     warnUnused(a);
@@ -686,22 +697,45 @@ int cmdServerRecv(const Args& a) {
     std::atomic<bool> stopCh{false};
     std::signal(SIGINT, onSignal);
 
-    std::printf("server-recv (Server 2): %s listening on %s:%u (ACKs -> Server 1 %s:%u)\n",
-                protoLabel(arqCfg.protocol, arqCfg.effectiveWindow()).c_str(), s2Host.c_str(), s2Port,
-                s1Host.c_str(), s1Port);
-    std::printf("server-recv (Server 2): packet loss %.1f%% (%s), RTT %.0f ms, link %.1f Mbit/s\n",
-                loss * 100.0, cliLoss ? "CLI --loss" : "code default src/config.hpp", rttMs, rateMbps);
-    std::fflush(stdout);
-
-    std::thread chThread([&] { ch.run(stopCh); });
-    for (int i = 0; i < 2000 && !ch.ready.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
-
-    ReceiverStats st = rx.run(g_stop, idle);
+    auto channel = std::async(std::launch::async, [&] { ch.run(stopCh); });
+    ReceiverStats st;
+    try {
+        const auto startDeadline = afterMs(Clock::now(), 2000);
+        while (!ch.ready.load()) {
+            if (channel.wait_for(std::chrono::milliseconds(1)) == std::future_status::ready) channel.get();
+            if (Clock::now() >= startDeadline) throw std::runtime_error("receiver channel startup timed out");
+        }
+        st = rx.run(g_stop, idle, [&] {
+            std::printf("server-recv (Server 2): %s listening on %s:%u (ACKs -> Server 1 %s:%u)\n",
+                        protoLabel(arqCfg.protocol, arqCfg.effectiveWindow()).c_str(), s2Host.c_str(), s2Port,
+                        s1Host.c_str(), s1Port);
+            std::printf("server-recv (Server 2): DATA loss %.1f%%, ACK loss %.1f%% (%s), RTT %.0f ms, link %.1f Mbit/s\n",
+                        loss * 100.0, ackLoss * 100.0, cliLoss ? "CLI --loss" : "code default src/config.hpp",
+                        rttMs, rateMbps);
+            std::fflush(stdout);
+            if (!compareState.empty()) {
+                std::ofstream ready(compareState);
+                if (!ready) throw std::runtime_error("cannot signal receiver readiness");
+            }
+        });
+    } catch (...) {
+        stopCh = true;
+        throw;
+    }
     stopCh = true;
-    chThread.join();
+    channel.get();
 
     writeBinaryFile(out, rx.data());
     const auto& cs = ch.stats();
+    if (!compareState.empty()) {
+        std::ofstream metrics(compareState);
+        metrics << cs.dataDropped.load() << ' ' << cs.ackDropped.load() << ' '
+                << st.corrupted << ' ' << st.duplicates << ' ' << st.outOfOrder << ' '
+                << cs.delivered.load() << ' ' << cs.lateSumUs.load() << ' '
+                << cs.lateMaxUs.load() << ' ' << cs.spinWindowUs.load();
+        metrics.close();
+        if (!metrics) throw std::runtime_error("cannot write receiver metrics");
+    }
     std::printf("server-recv (Server 2): %s, %zu bytes saved -> %s\n", st.finished ? "FIN received" : "stopped",
                 rx.data().size(), out.c_str());
     std::printf("server-recv (Server 2): sha256 %s\n", Sha256::hex(rx.data()).c_str());
@@ -745,30 +779,40 @@ int cmdServerSend(const Args& a) {
     return st.completed ? 0 : 1;
 }
 
-int cmdCompare(const Args& a) {
+int cmdCompare(const Args& a, const std::string& executable) {
     ProtocolKind p1, p2;
     const std::string p1Str = a.str("proto1", defaults::kProto1);
     const std::string p2Str = a.str("proto2", defaults::kProto2);
     if (!parseProtocol(p1Str, p1)) throw std::runtime_error("unknown --proto1 " + p1Str);
     if (!parseProtocol(p2Str, p2)) throw std::runtime_error("unknown --proto2 " + p2Str);
+    if (p1 == p2) throw std::runtime_error("select two different protocols");
 
     const bool cliLoss = a.has("loss");
     const double loss = a.prob("loss", defaults::kPacketLoss);
     const double ackLoss = a.prob("ack-loss", loss);
-    if (loss < 0 || loss >= 1 || ackLoss < 0 || ackLoss >= 1)
+    if (!(loss >= 0 && loss < 1 && ackLoss >= 0 && ackLoss < 1))
         throw std::runtime_error("loss probabilities must be in [0, 1)");
 
     const double rttMs = a.num("rtt", defaults::kRttMs);
     const int win = int(a.num("win", defaults::kWindow));
-    const std::size_t payload = std::size_t(a.num("payload", double(defaults::kPayloadBytes)));
+    const double payload = a.num("payload", double(defaults::kPayloadBytes));
+    if (!(payload >= 1 && payload <= 60000 && std::floor(payload) == payload))
+        throw std::runtime_error("--payload must be an integer between 1 and 60000");
     const double rateMbps = a.num("rate-mbps", defaults::kRateMbps);
+    const double maxTime = a.num("max-time", 300.0);
+    if (!std::isfinite(maxTime) || maxTime <= 0 || !std::isfinite(rttMs) || rttMs < 0 ||
+        !std::isfinite(rateMbps) || rateMbps <= 0)
+        throw std::runtime_error("--max-time and --rate-mbps must be positive and --rtt must be nonnegative");
     const std::uint32_t seed = std::uint32_t(a.num("seed", 2026));
     const std::string input = a.str("input", defaults::kImagePath);
     const fs::path outDir = a.str("out", "out/comparison");
     const std::string s1Host = a.str("server1-host", defaults::kServer1Host);
     const std::uint16_t s1Port = std::uint16_t(a.num("server1-port", defaults::kServer1Port));
     const std::string s2Host = a.str("server2-host", defaults::kServer2Host);
-    const std::uint16_t s2Port = std::uint16_t(a.num("server2-port", defaults::kServer2Port));
+    const double receiverPort = a.num("server2-port", defaults::kServer2Port);
+    if (!(receiverPort >= 1 && receiverPort <= 65533 && receiverPort == std::floor(receiverPort)))
+        throw std::runtime_error("--server2-port must be an integer between 1 and 65533");
+    const auto s2Port = static_cast<std::uint16_t>(receiverPort);
     RtoMode rtoMode = RtoMode::Adaptive;
     if (!parseRtoMode(a.str("rto", "adaptive"), rtoMode)) throw std::runtime_error("unknown --rto");
     const bool useNak = a.flag("nak");
@@ -781,21 +825,38 @@ int cmdCompare(const Args& a) {
     const std::string imgName = srcPath.filename().string();
     const std::string imgExt = srcPath.has_extension() ? srcPath.extension().string() : ".bin";
     const std::string origCopyRel = "original_" + imgName;
+    const std::string rx1Rel = std::string("received_") + toString(p1) + imgExt;
+    const std::string rx2Rel = std::string("received_") + toString(p2) + imgExt;
     writeBinaryFile((outDir / origCopyRel).string(), imageBytes);
 
-    auto runOne = [&](ProtocolKind proto, const std::string& tag, std::uint16_t portBump,
-                      std::vector<std::uint8_t>& receivedOut) -> RunResult {
-        RunSpec spec;
+    auto runOne = [&](ProtocolKind proto, const std::string& tag, const fs::path& receivedPath) {
+        struct ReceiverState {
+            fs::path dir;
+            ~ReceiverState() {
+                std::error_code ec;
+                fs::remove(dir / "state", ec);
+                fs::remove(dir, ec);
+            }
+        };
+        const auto stateDir = fs::temp_directory_path() / ("arqsim-compare-" + std::to_string(std::random_device{}()));
+        if (!fs::create_directory(stateDir)) throw std::runtime_error("cannot create receiver state directory");
+        const ReceiverState state{stateDir};
+        const auto stateFile = state.dir / "state";
+
+        RunResult result;
+        auto& spec = result.spec;
         spec.arq.protocol = proto;
         spec.arq.window = win;
-        spec.arq.payloadBytes = payload;
+        spec.arq.payloadBytes = static_cast<std::size_t>(payload);
         spec.arq.rttMs = rttMs;
         spec.arq.rtoMode = rtoMode;
         spec.arq.useNak = useNak;
-        spec.arq.senderLocal = {s1Host, std::uint16_t(s1Port + portBump)};
-        spec.arq.channelData = {s2Host, std::uint16_t(s2Port + portBump)};
-        spec.arq.receiverLocal = {s2Host, std::uint16_t(s2Port + portBump + 1)};
-        spec.arq.channelAck = {s2Host, std::uint16_t(s2Port + portBump + 2)};
+        spec.arq.maxTimeMs = maxTime * 1000.0;
+        spec.arq.session = std::uint16_t(1 + (std::chrono::steady_clock::now().time_since_epoch().count() % 65534));
+        spec.arq.senderLocal = {s1Host, s1Port};
+        spec.arq.channelData = {s2Host, s2Port};
+        spec.arq.receiverLocal = {s2Host, std::uint16_t(s2Port + 1)};
+        spec.arq.channelAck = {s2Host, std::uint16_t(s2Port + 2)};
 
         spec.channel.rttMs = rttMs;
         spec.channel.dataLoss = loss;
@@ -806,13 +867,61 @@ int cmdCompare(const Args& a) {
         spec.channel.ackIn = spec.arq.channelAck;
         spec.channel.receiver = spec.arq.receiverLocal;
         spec.seed = seed;
-        spec.repetition = 1;
+        result.linkRateBps = spec.channel.rateBps;
 
-        std::printf("  [%s] Server 1 (%s:%u) -> Server 2 (%s:%u) | %s ...\n", tag.c_str(),
+        auto number = [](double value) {
+            std::ostringstream out;
+            out.imbue(std::locale::classic());
+            out << std::setprecision(std::numeric_limits<double>::max_digits10) << value;
+            return out.str();
+        };
+        std::vector<std::string> command{
+            executable, "server-recv", "--proto", toString(proto), "--win", std::to_string(win),
+            "--payload", std::to_string(spec.arq.payloadBytes), "--rtt", number(rttMs),
+            "--rto", toString(rtoMode), "--rate-mbps", number(rateMbps), "--seed", std::to_string(seed),
+            "--server1-host", s1Host, "--server1-port", std::to_string(s1Port),
+            "--server2-host", s2Host, "--server2-port", std::to_string(s2Port),
+            "--idle", number(maxTime), "--out", receivedPath.string(), "--compare-state", stateFile.string(),
+        };
+        if (cliLoss) command.insert(command.end(), {"--loss", number(loss)});
+        if (ackLoss != loss) command.insert(command.end(), {"--ack-loss", number(ackLoss)});
+        if (useNak) command.push_back("--nak");
+        if (a.flag("verbose")) command.push_back("--verbose");
+
+        std::printf("  [%s] Server 1 (%s:%u) -> Server 2 (%s:%u) | %s\n", tag.c_str(),
                     s1Host.c_str(), s1Port, s2Host.c_str(), s2Port,
                     protoLabel(proto, spec.arq.effectiveWindow()).c_str());
         std::fflush(stdout);
-        return runExperiment(spec, &imageBytes, &receivedOut);
+        arq::cli::ChildProcess receiver(command);
+        std::printf("  Server 2 receiver process PID %llu\n", (unsigned long long)receiver.id());
+        std::fflush(stdout);
+        const auto deadline = afterMs(Clock::now(), 5000);
+        while (!fs::exists(stateFile)) {
+            if (receiver.poll()) throw std::runtime_error("receiver process exited before binding its sockets");
+            if (Clock::now() >= deadline) throw std::runtime_error("receiver process startup timed out");
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+
+        const auto sender = ArqSender::create(spec.arq);
+        const SenderStats sent = sender->run(imageBytes);
+        if (!sent.completed) throw std::runtime_error("image transfer timed out for " + std::string(toString(proto)));
+        const auto receiverExit = receiver.waitFor(std::chrono::milliseconds(1000 + static_cast<long long>(
+            std::min(maxTime * 1000.0, std::max(300.0, 8.0 * rttMs)))));
+        if (!receiverExit || *receiverExit != 0) throw std::runtime_error("receiver did not finish the image transfer");
+
+        std::ifstream metrics(stateFile);
+        std::uint64_t delivered, lateSumUs, lateMaxUs, spinWindowUs;
+        if (!(metrics >> result.chDataDropped >> result.chAckDropped >> result.rxCorrupted
+                      >> result.rxDuplicates >> result.rxOutOfOrder >> delivered >> lateSumUs
+                      >> lateMaxUs >> spinWindowUs)) {
+            throw std::runtime_error("cannot read receiver metrics");
+        }
+        result.lateMeanMs = delivered ? double(lateSumUs) / double(delivered) / 1000.0 : 0.0;
+        result.lateMaxMs = double(lateMaxUs) / 1000.0;
+        result.spinWindowMs = double(spinWindowUs) / 1000.0;
+        summarizeTransfer(result, sent, imageBytes, readFile(receivedPath.string()));
+        if (result.integrityPass) std::printf("  SHA-256 match (%s): received image is bit-exact\n", toString(proto));
+        return result;
     };
 
     std::printf("\n== Two-Server Real-Image Protocol Comparison (1 run per protocol)\n");
@@ -823,14 +932,8 @@ int cmdCompare(const Args& a) {
     std::printf("   servers     : Server 1 %s:%u  <-->  Server 2 %s:%u\n\n",
                 s1Host.c_str(), s1Port, s2Host.c_str(), s2Port);
 
-    std::vector<std::uint8_t> rx1, rx2;
-    RunResult r1 = runOne(p1, "1/2", 0, rx1);
-    RunResult r2 = runOne(p2, "2/2", 100, rx2);
-
-    const std::string rx1Rel = std::string("received_") + toString(p1) + imgExt;
-    const std::string rx2Rel = std::string("received_") + toString(p2) + imgExt;
-    writeBinaryFile((outDir / rx1Rel).string(), rx1);
-    writeBinaryFile((outDir / rx2Rel).string(), rx2);
+    RunResult r1 = runOne(p1, "1/2", outDir / rx1Rel);
+    RunResult r2 = runOne(p2, "2/2", outDir / rx2Rel);
 
     Table csv(resultColumns());
     csv.addRow(resultRow(r1));
@@ -907,7 +1010,7 @@ int main(int argc, char** argv) {
         }
         NetworkInit net;
         HighResTimerScope timer;
-        if (cmd == "compare") return cmdCompare(args);
+        if (cmd == "compare") return cmdCompare(args, argv[0]);
         if (cmd == "server-recv") return cmdServerRecv(args);
         if (cmd == "server-send") return cmdServerSend(args);
         if (cmd == "run") return cmdRun(args);
