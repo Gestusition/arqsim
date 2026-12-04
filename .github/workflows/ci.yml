@@ -90,6 +90,19 @@ jobs:
           for protocol in sw gbn; do
             cmp "$original" "out/comparison/received_${protocol}.avif" || fail=1
           done
+          if ! awk -F '"' '
+            /data-drop-events=/ { expected = $6; total = 0; active = 1 }
+            /data-drops=/ && active { total += $4 }
+            /<\/div>/ && active {
+              if (expected <= 0 || total != expected) bad = 1
+              active = 0
+              maps++
+            }
+            END { exit (bad || maps != 2) }
+          ' out/comparison/report.html; then
+            echo "FAIL both packet-loss overlays must show the recorded DATA drops"
+            fail=1
+          fi
           receivers=$(grep -c 'Server 2 receiver process PID' e2e.log || true)
           if [ "$receivers" -ne 2 ]; then echo "FAIL expected two receiver launches"; fail=1; fi
           n=$(find out/quick -name '*.svg' | wc -l)

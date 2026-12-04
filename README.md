@@ -78,7 +78,7 @@ The script works out the OS by itself. `./run` (POSIX `sh`) runs natively on Lin
 If CMake or a compiler is missing, it prints the install command for your platform (`apt`/`dnf`, or `xcode-select` + `brew`).
 CI runs the same script as an end-to-end test on all three platforms (see [CI/CD](#cicd)).
 
-The comparison sends the bundled image once with Stop-and-Wait and once with Go-Back-N. The `compare` command acts as Server 1 and launches `server-recv` as Server 2 for each transfer. Both protocols use the same UDP endpoints, link settings and random seed. Open `out/comparison/report.html` to see the original and received images, SHA-256 checks and performance charts.
+The comparison sends the bundled image once with Stop-and-Wait and once with Go-Back-N. The `compare` command acts as Server 1 and launches `server-recv` as Server 2 for each transfer. Both protocols use the same UDP endpoints, link settings and random seed. Open `out/comparison/report.html` to see the original and received images, SHA-256 checks and performance charts. Red tiles over each received image indicate DATA sequences that were dropped at least once. The grid follows file byte order. Uncheck **Show packet loss** to see the recovered image by itself.
 
 Change the default loss in `src/config.hpp` (`kPacketLoss`) or pass `-Loss` on Windows or `--loss` on Linux and macOS. For example, `17`, `17%`, and `0.17` all select 17% DATA and ACK loss for both image transfers and every run of the `quick` preset. The full-study presets use their own loss matrices.
 

@@ -705,7 +705,8 @@ int cmdServerRecv(const Args& a) {
     std::atomic<bool> stopCh{false};
     std::signal(SIGINT, onSignal);
 
-    auto channel = std::async(std::launch::async, [&] { ch.run(stopCh); });
+    std::vector<std::uint32_t> droppedData;
+    auto channel = std::async(std::launch::async, [&] { ch.run(stopCh, compareState.empty() ? nullptr : &droppedData); });
     ReceiverStats st;
     try {
         const auto startDeadline = afterMs(Clock::now(), 2000);
@@ -741,6 +742,7 @@ int cmdServerRecv(const Args& a) {
                 << st.corrupted << ' ' << st.duplicates << ' ' << st.outOfOrder << ' '
                 << cs.delivered.load() << ' ' << cs.lateSumUs.load() << ' '
                 << cs.lateMaxUs.load() << ' ' << cs.spinWindowUs.load();
+        for (const auto seq : droppedData) metrics << ' ' << seq;
         metrics.close();
         if (!metrics) throw std::runtime_error("cannot write receiver metrics");
     }
@@ -837,7 +839,8 @@ int cmdCompare(const Args& a, const std::string& executable) {
     const std::string rx2Rel = std::string("received_") + toString(p2) + imgExt;
     writeBinaryFile((outDir / origCopyRel).string(), imageBytes);
 
-    auto runOne = [&](ProtocolKind proto, const std::string& tag, const fs::path& receivedPath) {
+    auto runOne = [&](ProtocolKind proto, const std::string& tag, const fs::path& receivedPath,
+                      std::vector<std::uint32_t>& droppedData) {
         struct ReceiverState {
             fs::path dir;
             ~ReceiverState() {
@@ -924,6 +927,11 @@ int cmdCompare(const Args& a, const std::string& executable) {
                       >> lateMaxUs >> spinWindowUs)) {
             throw std::runtime_error("cannot read receiver metrics");
         }
+        for (std::uint32_t seq; metrics >> seq;) {
+            if (seq >= sent.packets) throw std::runtime_error("receiver reported a loss outside the file");
+            droppedData.push_back(seq);
+        }
+        if (!metrics.eof()) throw std::runtime_error("cannot read receiver packet losses");
         result.lateMeanMs = delivered ? double(lateSumUs) / double(delivered) / 1000.0 : 0.0;
         result.lateMaxMs = double(lateMaxUs) / 1000.0;
         result.spinWindowMs = double(spinWindowUs) / 1000.0;
@@ -940,8 +948,9 @@ int cmdCompare(const Args& a, const std::string& executable) {
     std::printf("   servers     : Server 1 %s:%u  <-->  Server 2 %s:%u\n\n",
                 s1Host.c_str(), s1Port, s2Host.c_str(), s2Port);
 
-    RunResult r1 = runOne(p1, "1/2", outDir / rx1Rel);
-    RunResult r2 = runOne(p2, "2/2", outDir / rx2Rel);
+    std::vector<std::uint32_t> drop1, drop2;
+    RunResult r1 = runOne(p1, "1/2", outDir / rx1Rel, drop1);
+    RunResult r2 = runOne(p2, "2/2", outDir / rx2Rel, drop2);
 
     Table csv(resultColumns());
     csv.addRow(resultRow(r1));
@@ -958,8 +967,8 @@ int cmdCompare(const Args& a, const std::string& executable) {
     rep.server1Addr = s1Host + ":" + std::to_string(s1Port);
     rep.server2Addr = s2Host + ":" + std::to_string(s2Port);
     rep.lossSource = cliLoss ? "terminal (--loss)" : "code default (src/config.hpp)";
-    rep.proto1 = {l1, toString(p1), rx1Rel, r1};
-    rep.proto2 = {l2, toString(p2), rx2Rel, r2};
+    rep.proto1 = {l1, toString(p1), rx1Rel, r1, std::move(drop1)};
+    rep.proto2 = {l2, toString(p2), rx2Rel, r2, std::move(drop2)};
     const fs::path htmlPath = outDir / "report.html";
     writeVisualCompareHtml(htmlPath.string(), rep);
 

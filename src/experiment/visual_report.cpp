@@ -45,6 +45,48 @@ double barPct(double v, double maxV) {
     return std::max(3.0, std::min(100.0, (v / maxV) * 100.0));
 }
 
+void writeLossPreview(std::ostream& out, const VisualCompareEntry& entry) {
+    auto losses = entry.droppedData;
+    std::sort(losses.begin(), losses.end());
+    std::size_t affected = 0;
+    for (std::size_t i = 0; i < losses.size(); ++i) {
+        if (i == 0 || losses[i] != losses[i - 1]) ++affected;
+    }
+
+    const auto packets = entry.result.packets;
+    const auto tiles = std::min<std::uint64_t>(packets, 126);
+    const auto columns = std::min<std::uint64_t>(tiles, packets <= 63 ? 9 : 14);
+    const auto id = htmlEscape(entry.shortName);
+    const auto path = htmlEscape(entry.receivedImageRel);
+    out << "<div class=\"loss-preview\">\n"
+        << "  <input type=\"checkbox\" id=\"loss-" << id << "\" checked>\n"
+        << "  <label for=\"loss-" << id << "\">Show packet loss</label>\n"
+        << "  <div class=\"img-frame\"><img src=\"" << path << "\" alt=\"Image reassembled by Server 2\">\n";
+    if (tiles > 0) {
+        out << "<div class=\"loss-overlay\" aria-hidden=\"true\" data-drop-events=\"" << losses.size()
+            << "\" style=\"--columns:" << columns << "\">\n";
+        auto firstDrop = losses.begin();
+        for (std::uint64_t cell = 0; cell < tiles; ++cell) {
+            const auto first = cell * packets / tiles;
+            const auto end = (cell + 1) * packets / tiles;
+            const auto nextDrop = std::lower_bound(firstDrop, losses.end(), end);
+            const auto count = nextDrop - firstDrop;
+            firstDrop = nextDrop;
+            out << "<span class=\"loss-tile";
+            if (count > 0) out << " dropped";
+            out << "\" data-drops=\"" << count << "\" title=\"DATA " << first;
+            if (end > first + 1) out << "&ndash;" << end - 1;
+            out << ": " << count << " lost attempts\"></span>\n";
+        }
+        out << "</div>\n";
+    }
+    out << "  </div>\n"
+        << "  <p class=\"loss-summary\"><strong>" << affected << '/' << packets
+        << " DATA sequences affected</strong> &middot; " << losses.size() << " lost DATA attempts"
+        << " &middot; <a href=\"" << path << "\">View recovered image</a></p>\n"
+        << "</div>\n";
+}
+
 }  // namespace
 
 void writeVisualCompareHtml(const std::string& htmlPath, const VisualCompareReportSpec& spec) {
@@ -181,6 +223,15 @@ section h2 { margin:0; font:600 22px/30px var(--display); letter-spacing:-.5px; 
 .img-frame { background:#f8fafc; border-bottom:1px solid var(--line); aspect-ratio:16 / 9; overflow:hidden;
              display:flex; align-items:center; justify-content:center }
 .img-frame img { width:100%; height:100%; object-fit:cover; display:block }
+.loss-preview input { margin:10px 4px 10px 16px; accent-color:var(--primary) }
+.loss-preview label { font-size:13px; color:var(--ink); cursor:pointer }
+.loss-preview .img-frame { position:relative }
+.loss-overlay { position:absolute; inset:0; display:grid; grid-template-columns:repeat(var(--columns), 1fr);
+                grid-auto-rows:1fr }
+.loss-preview input:not(:checked) ~ .img-frame .loss-overlay { display:none }
+.loss-tile.dropped { background:rgba(193, 17, 42, .72); box-shadow:inset 0 0 0 1px rgba(255, 235, 237, .85) }
+.loss-summary { font-size:13px; line-height:1.5; padding:0 16px; color:var(--mute) }
+.loss-summary a { color:var(--primary) }
 .kv { padding:12px 16px; font-size:13px }
 .kv > div { display:flex; justify-content:space-between; gap:10px; padding:5px 0; border-bottom:1px solid var(--line) }
 .kv > div:last-child { border-bottom:0 }
@@ -288,7 +339,7 @@ table.grid tbody tr:hover td { background:#fafbfc }
   <header>
     <div>
       <h2>Visual Image Comparison</h2>
-      <p class="note">Original image sent by Server 1 compared side-by-side with the images received and reassembled by Server 2 under each protocol</p>
+      <p class="note">Red tiles mark measured DATA losses in file order. The grid maps packet sequence numbers schematically onto the image. Uncheck <b>Show packet loss</b> to see the image after retransmission.</p>
     </div>
   </header>
   <div class="img-grid">
@@ -311,7 +362,9 @@ table.grid tbody tr:hover td { background:#fafbfc }
         <h3><span class="dot" style="background:var(--primary)"></span>)HTML" << htmlEscape(spec.proto1.label) << R"HTML(</h3>
         )HTML" << pill(r1) << R"HTML(
       </div>
-      <div class="img-frame"><img src=")HTML" << htmlEscape(spec.proto1.receivedImageRel) << R"HTML(" alt="Protocol 1 received image"></div>
+      )HTML";
+    writeLossPreview(f, spec.proto1);
+    f << R"HTML(
       <div class="kv">
         <div><span>Transfer Time</span><span>)HTML" << fmtNum(r1.transferMs, 1) << R"HTML( ms</span></div>
         <div><span>Throughput</span><span>)HTML" << fmtNum(r1.throughputKbps, 1) << R"HTML( kbit/s</span></div>
@@ -326,7 +379,9 @@ table.grid tbody tr:hover td { background:#fafbfc }
         <h3><span class="dot" style="background:var(--p2)"></span>)HTML" << htmlEscape(spec.proto2.label) << R"HTML(</h3>
         )HTML" << pill(r2) << R"HTML(
       </div>
-      <div class="img-frame"><img src=")HTML" << htmlEscape(spec.proto2.receivedImageRel) << R"HTML(" alt="Protocol 2 received image"></div>
+      )HTML";
+    writeLossPreview(f, spec.proto2);
+    f << R"HTML(
       <div class="kv">
         <div><span>Transfer Time</span><span>)HTML" << fmtNum(r2.transferMs, 1) << R"HTML( ms</span></div>
         <div><span>Throughput</span><span>)HTML" << fmtNum(r2.throughputKbps, 1) << R"HTML( kbit/s</span></div>

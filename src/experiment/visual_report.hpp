@@ -1,7 +1,9 @@
 #pragma once
 // Generates a side-by-side visual HTML comparison report for two ARQ protocols
 // transferring a real image between Server 1 (Sender) and Server 2 (Receiver).
+#include <cstdint>
 #include <string>
+#include <vector>
 
 #include "experiment/runner.hpp"
 
@@ -12,6 +14,7 @@ struct VisualCompareEntry {
     std::string shortName;         // e.g., "sw"
     std::string receivedImageRel;  // relative filename in report dir, e.g. "received_sw.avif"
     RunResult result;
+    std::vector<std::uint32_t> droppedData;  // DATA sequence numbers, one entry per lost attempt
 };
 
 struct VisualCompareReportSpec {
