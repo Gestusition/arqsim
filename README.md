@@ -90,9 +90,19 @@ The [code default](src/config.hpp) is `kPacketLoss = 0.05` (5%). Use `-Loss` on 
 
 ### Read the image comparison
 
-Open `out/comparison/report.html`, or pass `-Open` on Windows or `--open` on Linux and macOS. The report shows the original AVIF and the two recovered images, SHA-256 checks, transfer times, throughput, retransmissions, timeouts, and DATA/ACK drop counts. `out/comparison/comparison.csv` contains one measurement row per protocol.
+After a successful run, the launcher opens `out/comparison/report.html` in your default browser. Use `-NoOpen` on Windows or `--no-open` on Linux and macOS to save the report without opening it. `out/comparison/comparison.csv` contains one measurement row per protocol.
 
 Red tiles mark DATA packet sequences that the channel dropped at least once. The grid follows file byte order, so tile positions illustrate the packet sequence over the image. Hover over a tile to see its sequence and number of lost attempts. Uncheck **Show packet loss** to see the recovered image on its own. Successful ARQ retransmissions recover the dropped data and let both images match the original byte for byte.
+
+#### Report screenshots at 17% packet loss
+
+The [full-size capture](docs/screenshots/report-full.png) includes the summary, both packet-loss overlays, SHA-256 checks, all four performance charts, and the detailed metrics table.
+
+![Full HTML report with summary, packet-loss overlays, performance charts, and detailed metrics](docs/screenshots/report-full.png)
+
+With **Show packet loss** turned off, both recovered images match the original.
+
+![Original and both recovered images with the packet-loss overlays turned off](docs/screenshots/report-recovered-images.png)
 
 ### Read the experiment conclusion
 
