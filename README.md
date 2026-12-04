@@ -13,7 +13,7 @@ A channel emulator sits between sender and receiver and imposes:
 * a **physical layer**: every frame is modulated with **BPSK, QPSK, 16-QAM or 64-QAM**, passed through an AWGN channel at a chosen SNR and demodulated. The resulting bit errors are caught by a per-packet CRC-32.
 * **Adaptive modulation (AMC)**, which picks the scheme with the highest expected goodput for the current SNR
 
-Everything is written in C++: protocols, sockets, impairments, CRC/SHA-256, statistics, CSV output, the SVG figures and the final conclusion.
+The protocols, sockets, channel emulation, checksums, statistics, HTML and CSV reports, SVG figures, and conclusions are implemented in C++.
 No scripts are used for the experiments or the analysis, as the proposal requires. The `run` / `run.ps1` launchers only call `arqsim` commands in order.
 
 > Course project: *Experimental Performance Analysis of Stop-and-Wait and Go-Back-N ARQ over UDP under Controlled Packet Loss and Delay*, extended with additional modulation and protocol modules.
@@ -31,7 +31,7 @@ No scripts are used for the experiments or the analysis, as the proposal require
 | Timeout | fixed 2×RTT | fixed 2×RTT **and adaptive RFC 6298** (Jacobson/Karels, Karn, back-off) |
 | Statistics | 5 runs | mean, std, **95 % Student-t confidence intervals** |
 | Validation | – | **measured vs theoretical utilisation**, Monte-Carlo **BER vs closed-form BER**, unit + end-to-end tests |
-| Output | CSV | CSV + **SVG figures generated in C++** + terminal tables/ASCII bars |
+| Output | CSV | CSV, SVG figures, terminal tables, and an **HTML image comparison with packet-loss overlays** |
 
 ---
 
@@ -54,38 +54,49 @@ ctest --test-dir build              # unit + end-to-end tests
 
 The produced `build/arqsim.exe` is statically linked.
 
-## Run everything with one command (Windows, Linux, macOS)
+## Run the demo or the full study
+
+On Windows, `.\run.cmd` and `.\run.cmd -Preset quick` select the same workflow. On Linux and macOS, `./run` and `./run --preset quick` do the same.
 
 ```powershell
-.\run.cmd
-.\run.cmd -Preset quick -Loss 10%
+.\run.cmd -Preset quick -Loss 17
+.\run.cmd -Preset all
 .\run.cmd -NoSweep
 ```
 
 ```bash
-./run             # Linux, macOS (and Git Bash on Windows)
-./run --preset quick --loss 10%
+./run --preset quick --loss 17
+./run --preset all
 ./run --no-sweep
 ```
 
-| Option | What runs | Time |
-|--------|-----------|------|
-| `quick` (default) | build, tests, two image transfers, quick sweep (18 short runs at the selected loss), conclusion | target: 90 s or less |
-| `all` | same image comparison, then the full experiment sweep (1 025 runs) | several minutes |
-| `--no-sweep` / `-NoSweep` | build, tests and two image transfers | depends on build and network settings |
+All three options build the project, run the tests, and transfer the image once with each of the two selected protocols.
 
-The script works out the OS by itself. `./run` (POSIX `sh`) runs natively on Linux and macOS; on Windows it hands over to `run.ps1`, and `run.ps1` started with PowerShell 7 on Linux/macOS hands over to `./run`.
-If CMake or a compiler is missing, it prints the install command for your platform (`apt`/`dnf`, or `xcode-select` + `brew`).
-CI runs the same script as an end-to-end test on all three platforms (see [CI/CD](#cicd)).
+| Option | Experiments after the image transfer | Terminal loss setting | Conclusion |
+|--------|--------------------------------------|-----------------------|------------|
+| `quick` (default) | **18 short runs** using 3 protocols, 2 RTTs (10 and 50 ms), and 3 repetitions | Image transfers and all 18 runs | `BEST IN THIS RUN` |
+| `all` | **1,025 runs** across `proposal`, `protocols`, `modulation`, `rto`, `burst`, and `nak` | Image transfers. Each study uses its own loss matrix. | `BEST OVERALL` |
+| `--no-sweep` / `-NoSweep` | None | Image transfers | Comparison in the HTML report and terminal |
 
-The comparison sends the bundled image once with Stop-and-Wait and once with Go-Back-N. The `compare` command acts as Server 1 and launches `server-recv` as Server 2 for each transfer. Both protocols use the same UDP endpoints, link settings and random seed. Open `out/comparison/report.html` to see the original and received images, SHA-256 checks and performance charts. Red tiles over each received image indicate DATA sequences that were dropped at least once. The grid follows file byte order. Uncheck **Show packet loss** to see the recovered image by itself.
+The `quick` demo targets 90 seconds including the build and tests. At 17% loss, the command took 45 seconds on Ubuntu, 68 seconds on macOS, and 69 seconds on Windows in the recorded CI run. The full study runs for several minutes. [CI run and artifacts](https://github.com/Gestusition/arqsim/actions/runs/47368569773)
 
-Change the default loss in `src/config.hpp` (`kPacketLoss`) or pass `-Loss` on Windows or `--loss` on Linux and macOS. For example, `17`, `17%`, and `0.17` all select 17% DATA and ACK loss for both image transfers and every run of the `quick` preset. The full-study presets use their own loss matrices.
+`./run` works in Git Bash on Windows and delegates to `run.ps1`. PowerShell 7 on Linux and macOS delegates to `./run`. On Windows, `run.cmd` launches the PowerShell script.
 
-At the end it prints a **Conclusion** (`arqsim conclude <dir>`, written in C++), computed from the CSV files of that run (nothing is hard-coded):
+### Choose the packet-loss rate
 
-* one finding per study: theory check, SR vs GBN vs SW, fixed vs adaptive RTO, NAK, burst loss, modulation cliffs, integrity
-* a **verdict** that picks the best combination from the data and says why, plus when the choice does not matter:
+The [code default](src/config.hpp) is `kPacketLoss = 0.05` (5%). Use `-Loss` on Windows or `--loss` on Linux and macOS to override it. `17`, `17%`, and `0.17` all select a 17% loss probability for DATA and ACK packets. `0` disables packet loss. Use a `%` suffix for percentages below 1%, such as `0.5%`.
+
+### Read the image comparison
+
+Open `out/comparison/report.html`, or pass `-Open` on Windows or `--open` on Linux and macOS. The report shows the original AVIF and the two recovered images, SHA-256 checks, transfer times, throughput, retransmissions, timeouts, and DATA/ACK drop counts. `out/comparison/comparison.csv` contains one measurement row per protocol.
+
+Red tiles mark DATA packet sequences that the channel dropped at least once. The grid follows file byte order, so tile positions illustrate the packet sequence over the image. Hover over a tile to see its sequence and number of lost attempts. Uncheck **Show packet loss** to see the recovered image on its own. Successful ARQ retransmissions recover the dropped data and let both images match the original byte for byte.
+
+### Read the experiment conclusion
+
+The launcher computes the conclusion from the sweep CSVs. `quick` compares the protocols at the chosen loss rate. The full study summarizes the findings for theory, protocol performance, RTO, NAK, burst loss, modulation, and integrity.
+
+#### Full-study output
 
 ```
   BEST OVERALL: SR + adaptive RTO (RFC 6298) + adaptive modulation (AMC)
@@ -99,8 +110,7 @@ At the end it prints a **Conclusion** (`arqsim conclude <dir>`, written in C++),
       NAKs add at most 5 % to SR, so they are optional there (they matter for GBN).
 ```
 
-With `-Quick` the verdict is a one-line protocol comparison.
-Output goes to `out/`, which is git-ignored, so the committed `results/` are left untouched.
+Launcher output goes to the git-ignored `out/` directory. The committed full-study data is in `results/`.
 
 > Parallel sweeps give every job its own block of UDP ports. On Windows, Hyper-V/WinNAT reserves port ranges that change after each reboot (`netsh int ipv4 show excludedportrange protocol=udp`), so the sweep first checks each block and skips any that cannot be bound.
 
@@ -114,7 +124,8 @@ arqsim run --proto sr  --mod auto --snr 13 --nak --verbose     # packet-level tr
 arqsim amc                                    # which modulation AMC picks per SNR
 arqsim ber --snr 0:30:2 --svg ber.svg         # BER theory vs Monte Carlo
 arqsim presets                                # list built-in experiment sets
-arqsim sweep --preset quick --out results/quick
+arqsim compare --proto1 sw --proto2 gbn --loss 17 --out out/comparison
+arqsim sweep --preset quick --loss 17 --out out/quick
 ```
 
 Example output (`arqsim run --proto sw --rtt 10 --reps 6 --rto adaptive`):
@@ -128,6 +139,21 @@ Example output (`arqsim run --proto sw --rtt 10 --reps 6 --rto adaptive`):
   ...
   throughput       mean     550.37  std     2.93  95% CI +-    3.08 kbit/s
 ```
+
+### Two-process image transfer
+
+`arqsim compare` acts as Server 1 (sender) and starts Server 2 (`server-recv`) as a separate process for each protocol. The channel emulator runs inside Server 2. The default UDP endpoints are `127.0.0.1:50000` and `127.0.0.1:50020`. Both protocols use the same image, endpoints, link settings, and random seed. The default pair is Stop-and-Wait and Go-Back-N.
+
+Use `--proto1` and `--proto2` to select `sw`, `gbn`, or `sr`. Use `--input` for a different image, `--out` for the output directory, `--win` for the window size, `--rtt` for the round-trip delay, and `--ack-loss` to set a separate ACK loss rate. The Windows launcher also accepts `-Proto1`, `-Proto2`, `-Image`, `-Win`, and `-Rtt`.
+
+To transfer the image with one protocol manually, run these in separate terminals from the project root. Start the receiver first.
+
+```bash
+arqsim server-recv --proto gbn --loss 17 --out out/received.avif
+arqsim server-send --proto gbn
+```
+
+Both commands print the file’s SHA-256. `server-send` uses the bundled image by default and accepts `--input` for a different file.
 
 ### Three separate processes (the proposal's architecture)
 
@@ -143,6 +169,7 @@ The sender and the receiver both print the SHA-256 of the file, so you can check
 
 | Preset | Question | Runs |
 |--------|----------|------|
+| `quick`      | SW vs GBN vs SR at one selected loss rate and two RTTs | 18 |
 | `proposal`   | The proposal's matrix: SW vs GBN (N = 4, 8, 16), loss 0–20 %, RTT 10–200 ms, 5 runs each | 400 |
 | `protocols`  | SW vs GBN vs SR under increasing loss | 75 |
 | `modulation` | Throughput of GBN/SR vs SNR for BPSK, QPSK, 16-QAM, 64-QAM and AMC | 270 |
@@ -198,8 +225,8 @@ The committed [`results/`](results/) were produced on Windows. See [Emulation ac
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | [`ci.yml`](.github/workflows/ci.yml) → **build + unit tests** | every pull request and push to `main` | builds with CMake and runs `ctest` on Ubuntu, macOS and Windows |
-| [`ci.yml`](.github/workflows/ci.yml) → **e2e** | every pull request and push to `main`, after the build | checks the same terminal-selected loss in the image transfers and quick preset on all three platforms, along with the 90-second target, both receiver launches, the received images and the report. Logs and `out/` are uploaded as artifacts. |
-| [`ci.yml`](.github/workflows/ci.yml) → **e2e full study** | every Monday, or by hand (*Run workflow*) | runs the complete `./run` (1 025 runs) on Ubuntu and checks the `BEST OVERALL` verdict |
+| [`ci.yml`](.github/workflows/ci.yml) → **e2e** | every pull request and push to `main`, after the build | runs `./run --preset quick --loss 17` on all three platforms. Checks the 90-second target, both receiver launches, image integrity, the selected DATA/ACK loss in both CSVs, the report overlays, and the quick conclusion. Logs and `out/` are uploaded as artifacts. |
+| [`ci.yml`](.github/workflows/ci.yml) → **e2e full study** | every Monday, or by hand (*Run workflow*) | runs `./run --preset all` (1 025 runs) on Ubuntu and checks the `BEST OVERALL` verdict |
 | [`release.yml`](.github/workflows/release.yml) | pushing a tag `v*` | builds and tests on all three platforms, then publishes `arqsim-<tag>-linux-x86_64.tar.gz`, `-macos-arm64.tar.gz` and `-windows-x86_64.zip` as a GitHub release |
 
 Publishing a release:
@@ -231,8 +258,10 @@ src/net         UDP sockets (Winsock2 / BSD)
 src/phy         modulation, AWGN, BER theory, AMC
 src/channel     loss models + channel emulator
 src/arq         SW / GBN / SR sender, receiver, RTO estimators
-src/experiment  runner, sweeps/presets, statistics, CSV, SVG charts
-src/cli         arqsim command-line interface, including `conclude` (findings + verdict)
+src/experiment  runner, sweeps/presets, statistics, CSV, SVG charts, HTML image report
+src/cli         command-line interface, receiver process launch, and conclusions
+src/config.hpp  defaults for the image, loss rate, link settings, and UDP endpoints
+assets          bundled AVIF image used in the comparison
 tests           unit + end-to-end tests
 run, run.ps1    one-command launchers (Linux/macOS, Windows); run.cmd for cmd.exe
 .github         CI/CD workflows, Dependabot config, PR template
