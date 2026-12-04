@@ -10,6 +10,8 @@
 
   The default `quick` preset targets under 1.5 minutes on the demo settings.
   Larger presets selected with `-Preset <name>` can take longer.
+  A successful run opens the HTML report in the default browser. Use -NoOpen
+  for unattended runs.
 
 .EXAMPLE
   .\run                                       # default: build + tests + 2-server image compare + preset 'quick' (<1.5 min)
@@ -17,7 +19,7 @@
   .\run -Loss 0.15 -Proto1 sw -Proto2 sr      # custom loss and protocol pair
   .\run -Preset protocols                     # run a different built-in preset
   .\run -NoSweep                              # skip preset sweep (only build + tests + 2-server visual compare)
-  .\run -Open                                 # also open out\comparison\report.html in browser
+  .\run -NoOpen                               # save the HTML report without opening it
 #>
 [CmdletBinding()]
 param(
@@ -28,7 +30,8 @@ param(
     [double]$Rtt = 0,
     [string]$Image = '',
     [string]$Preset = 'quick',
-    [switch]$Open,
+    [switch]$Open = $true,
+    [switch]$NoOpen,
     [switch]$Quick,
     [switch]$NoSweep,
     [switch]$FullSweep,
@@ -46,7 +49,7 @@ if ($PSVersionTable.PSEdition -eq 'Core' -and -not $IsWindows) {
     if ($Win -gt 0) { $fwd += '--win', "$Win" }
     if ($Rtt -gt 0) { $fwd += '--rtt', "$Rtt" }
     if ($Image) { $fwd += '--input', $Image }
-    if ($Open) { $fwd += '--open' }
+    if ($NoOpen -or -not $Open) { $fwd += '--no-open' }
     if ($Preset -and $Preset -ne 'quick') { $fwd += '--preset', $Preset }
     if ($Quick) { $fwd += '--quick' }
     if ($NoSweep) { $fwd += '--no-sweep' }
@@ -132,9 +135,6 @@ if ($Image)     { $cmpArgs += @('--input', $Image) }
 Invoke-Arq 'compare' $cmpArgs
 
 $reportHtml = Join-Path $cmpOut 'report.html'
-if ($Open -and -not $failures.Contains('compare') -and (Test-Path $reportHtml)) {
-    Start-Process $reportHtml
-}
 
 # ------------------------------------- ready preset sweep + conclusion
 if (-not $NoSweep) {
@@ -160,6 +160,13 @@ Get-ChildItem $out -Recurse -File -Include *.html, *.csv, *.svg | ForEach-Object
 }
 if ($failures.Count -eq 0) {
     Write-Host '  status          ALL STEPS SUCCEEDED' -ForegroundColor Green
+    if ($Open -and -not $NoOpen -and (Test-Path -LiteralPath $reportHtml -PathType Leaf)) {
+        try {
+            Start-Process -FilePath $reportHtml
+        } catch {
+            Write-Warning "Could not open the report in the default browser. Open $reportHtml manually."
+        }
+    }
 } else {
     Write-Host ('  status          FAILED: ' + ($failures -join ', ')) -ForegroundColor Red
     exit 1

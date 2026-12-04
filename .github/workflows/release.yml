@@ -46,6 +46,8 @@ jobs:
           mkdir -p "dist/$pkg"
           cp "$bin" README.md "dist/$pkg/"
           cp -R assets "dist/$pkg/"
+          mkdir -p "dist/$pkg/docs"
+          cp -R docs/screenshots "dist/$pkg/docs/"
           reported=$("dist/$pkg/arqsim$ext" version | tr -d '\r')
           echo "$reported"
           if [ "$reported" != "arqsim ${TAG#v}" ]; then

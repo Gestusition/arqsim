@@ -5,7 +5,8 @@
 #   ./run                 build + tests + 2-server image compare + preset 'quick' (<1.5 min)
 #   ./run --loss 10       set packet loss to 10% for the image and quick preset
 #   ./run --preset NAME   choose preset (default: quick; use 'all' for full sweep)
-#   ./run --proto1 sw --proto2 sr --input PATH --open
+#   ./run --proto1 sw --proto2 sr --input PATH
+#   ./run --no-open       save the HTML report without opening it
 #   ./run --no-sweep      skip preset sweep
 #   ./run --jobs N        parallel experiments in the sweep
 
@@ -13,7 +14,7 @@ set -u
 ROOT=$(cd "$(dirname "$0")" && pwd)
 cd "$ROOT" || exit 1
 
-PRESET="quick"; NOSWEEP=0; JOBS=""; LOSS=""; OPEN=0
+PRESET="quick"; NOSWEEP=0; JOBS=""; LOSS=""; OPEN=1
 PROTO1=""; PROTO2=""; WIN=""; RTT=""; IMAGE=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -26,9 +27,10 @@ while [ $# -gt 0 ]; do
         --rtt|-Rtt) shift; RTT="${1:-}" ;;
         --input|-Image) shift; IMAGE="${1:-}" ;;
         --open|-Open) OPEN=1 ;;
+        --no-open|-NoOpen) OPEN=0 ;;
         --no-sweep|-NoSweep) NOSWEEP=1 ;;
         --jobs|-Jobs) shift; JOBS="${1:-}" ;;
-        -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (try ./run --help)"; exit 2 ;;
     esac
     shift
@@ -51,7 +53,7 @@ if [ "$OS" = Windows ] && [ -z "${ARQSIM_RUN_NATIVE:-}" ]; then
         [ -n "$WIN" ] && set -- "$@" -Win "$WIN"
         [ -n "$RTT" ] && set -- "$@" -Rtt "$RTT"
         [ -n "$IMAGE" ] && set -- "$@" -Image "$IMAGE"
-        [ "$OPEN" = 1 ] && set -- "$@" -Open
+        [ "$OPEN" = 0 ] && set -- "$@" -NoOpen
         [ "$NOSWEEP" = 1 ] && set -- "$@" -NoSweep
         [ -n "$JOBS" ] && set -- "$@" -Jobs "$JOBS"
         exec "$PS" -NoProfile -ExecutionPolicy Bypass -File "$ROOT/run.ps1" "$@"
@@ -110,11 +112,6 @@ set -- compare --out "$OUT/comparison" --max-time 25
 [ -n "$RTT" ] && set -- "$@" --rtt "$RTT"
 [ -n "$IMAGE" ] && set -- "$@" --input "$IMAGE"
 arq compare "$@"
-if [ "$OPEN" = 1 ] && [ -z "$FAILED" ]; then
-    opener=xdg-open
-    [ "$OS" = Darwin ] && opener=open
-    "$opener" "$OUT/comparison/report.html" || fail "open comparison report"
-fi
 
 if [ "$NOSWEEP" = 0 ]; then
     RES="$OUT/$PRESET"
@@ -131,9 +128,18 @@ fi
 step "Summary"
 ELAPSED=$(( $(date +%s) - START ))
 printf "  total time      %02d:%02d\n" $((ELAPSED / 60)) $((ELAPSED % 60))
-printf "  visual report   %s/comparison/report.html\n" "$OUT"
+REPORT="$OUT/comparison/report.html"
+printf "  visual report   %s\n" "$REPORT"
 if [ -z "$FAILED" ]; then
     printf "  ${G}status          ALL STEPS SUCCEEDED${N}\n"
+    if [ "$OPEN" = 1 ] && [ -f "$REPORT" ]; then
+        opener=xdg-open
+        [ "$OS" = macOS ] && opener=open
+        (
+            "$opener" "$REPORT" >/dev/null 2>&1 ||
+                printf '  Could not open the report in the default browser. Open %s manually.\n' "$REPORT" >&2
+        ) </dev/null &
+    fi
 else
     printf "  ${R}status          FAILED: %s${N}\n" "$FAILED"
     exit 1
