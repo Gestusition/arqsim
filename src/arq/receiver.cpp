@@ -13,10 +13,12 @@ namespace arq {
 
 ArqReceiver::ArqReceiver(const ArqConfig& cfg) : cfg_(cfg) {}
 
-ReceiverStats ArqReceiver::run(const std::atomic<bool>& stop, double idleTimeoutMs) {
+ReceiverStats ArqReceiver::run(const std::atomic<bool>& stop, double idleTimeoutMs,
+                               const std::function<void()>& onReady) {
     UdpSocket sock;
     sock.bind(cfg_.receiverLocal);
     ready = true;
+    if (onReady) onReady();
 
     ReceiverStats st;
     std::uint16_t session = cfg_.session;

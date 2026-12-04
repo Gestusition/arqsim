@@ -4,6 +4,7 @@
 // or answered with a NAK when NAK mode is enabled.
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 #include "arq/protocol.hpp"
@@ -27,7 +28,8 @@ public:
 
     /// Receives until FIN (+ linger) or until *stop is set / idle timeout.
     /// The reassembled file is returned via data().
-    ReceiverStats run(const std::atomic<bool>& stop, double idleTimeoutMs = 60000.0);
+    ReceiverStats run(const std::atomic<bool>& stop, double idleTimeoutMs = 60000.0,
+                      const std::function<void()>& onReady = {});
 
     const std::vector<std::uint8_t>& data() const { return data_; }
 

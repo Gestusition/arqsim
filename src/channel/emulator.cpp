@@ -80,7 +80,7 @@ ChannelEmulator::ChannelEmulator(ChannelConfig cfg, std::size_t frameBytesHint)
       mod_(cfg_.effectiveModulation(frameBytesHint)),
       rate_(mod_ == Modulation::None ? cfg_.rateBps : cfg_.symbolRate * bitsPerSymbol(mod_)) {}
 
-void ChannelEmulator::run(const std::atomic<bool>& stop) {
+void ChannelEmulator::run(const std::atomic<bool>& stop, std::vector<std::uint32_t>* droppedData) {
     UdpSocket dataSock, ackSock;
     dataSock.bind(cfg_.dataIn);
     ackSock.bind(cfg_.ackIn);
@@ -145,7 +145,7 @@ void ChannelEmulator::run(const std::atomic<bool>& stop) {
 
         PacketType type{};
         std::uint32_t seq = 0;
-        peekHeader(buf.data(), buf.size(), type, seq);
+        const bool hasHeader = peekHeader(buf.data(), buf.size(), type, seq);
         const char* tname = toString(type);
 
         Direction& dir = isData ? forward : reverse;
@@ -159,6 +159,7 @@ void ChannelEmulator::run(const std::atomic<bool>& stop) {
         std::size_t bits = buf.size() * 8;
         if (!dir.admit(buf, Clock::now(), deliverAt, bitErr)) {
             ++dropped;
+            if (droppedData && isData && hasHeader && type == PacketType::Data) droppedData->push_back(seq);
             ARQ_TRACE("CHAN", "%s seq=%u DROPPED", tname, seq);
             continue;
         }

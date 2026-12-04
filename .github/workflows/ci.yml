@@ -41,11 +41,17 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      DEMO_LOSS_PERCENT: '17'
     steps:
       - uses: actions/checkout@v7
-      - name: ./run --quick (build, tests, demos, 3-process UDP, sweep, conclusion)
+      - name: Run the quick preset with terminal-selected packet loss
         shell: bash
-        run: ./run --quick 2>&1 | tee e2e.log   # detects the OS; hands over to run.ps1 on Windows
+        run: |
+          SECONDS=0
+          ./run --preset quick --loss "$DEMO_LOSS_PERCENT" 2>&1 | tee e2e.log
+          echo "Quick run completed in ${SECONDS}s"
+          test "$SECONDS" -le 90
       - name: Verify end-to-end results
         shell: bash
         run: |
@@ -53,12 +59,52 @@ jobs:
           check() { if grep -q "$1" e2e.log; then echo "ok   $2"; else echo "FAIL $2"; fail=1; fi; }
           check "ALL STEPS SUCCEEDED"                        "every step of the run succeeded"
           check "all tests passed"                           "unit + end-to-end tests passed"
-          check "SHA-256 match"                              "3-process UDP transfer is bit-exact"
+          check "SHA-256 match (sw)"                         "Stop-and-Wait delivered the original image"
+          check "SHA-256 match (gbn)"                        "Go-Back-N delivered the original image"
+          check "DATA loss ${DEMO_LOSS_PERCENT}%, ACK loss ${DEMO_LOSS_PERCENT}%" "receiver applied the terminal loss setting"
           check "BEST IN THIS RUN"                           "conclusion printed a verdict"
           check " 0 corrupted files"                         "no corrupted file in the sweep"
-          for f in out/quick/raw.csv out/quick/summary.csv out/ber.csv out/ber.svg; do
+          for f in out/quick/raw.csv out/quick/summary.csv out/comparison/report.html out/comparison/comparison.csv; do
             if [ -s "$f" ]; then echo "ok   $f written"; else echo "FAIL $f missing"; fail=1; fi
           done
+          if ! awk -F, -v expected="$DEMO_LOSS_PERCENT" '
+            FNR == 1 {
+              data = ack = integrity = 0
+              for (i = 1; i <= NF; i++) {
+                if ($i == "loss") data = i
+                if ($i == "ack_loss") ack = i
+                if ($i == "integrity") integrity = i
+              }
+              next
+            }
+            {
+              rows[FILENAME]++
+              if (!data || !ack || !integrity || $data != expected / 100 || $ack != expected / 100 || $integrity != 1) bad = 1
+            }
+            END { exit (bad || rows[ARGV[1]] != 2 || rows[ARGV[2]] != 18) }
+          ' out/comparison/comparison.csv out/quick/raw.csv; then
+            echo "FAIL all transfers must pass integrity at the selected DATA/ACK loss"
+            fail=1
+          fi
+          original=assets/NationalGeographic_2572187_16x9.avif
+          for protocol in sw gbn; do
+            cmp "$original" "out/comparison/received_${protocol}.avif" || fail=1
+          done
+          if ! awk -F '"' '
+            /data-drop-events=/ { expected = $6; total = 0; active = 1 }
+            /data-drops=/ && active { total += $4 }
+            /<\/div>/ && active {
+              if (expected <= 0 || total != expected) bad = 1
+              active = 0
+              maps++
+            }
+            END { exit (bad || maps != 2) }
+          ' out/comparison/report.html; then
+            echo "FAIL both packet-loss overlays must show the recorded DATA drops"
+            fail=1
+          fi
+          receivers=$(grep -c 'Server 2 receiver process PID' e2e.log || true)
+          if [ "$receivers" -ne 2 ]; then echo "FAIL expected two receiver launches"; fail=1; fi
           n=$(find out/quick -name '*.svg' | wc -l)
           if [ "$n" -ge 1 ]; then echo "ok   $n sweep figures"; else echo "FAIL no sweep figures"; fail=1; fi
           exit $fail
@@ -80,8 +126,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - name: ./run (all presets, 1 025 runs)
-        run: ./run 2>&1 | tee e2e-full.log
+      - name: ./run --preset all (1 025 runs)
+        run: ./run --preset all 2>&1 | tee e2e-full.log
       - name: Verify the full verdict
         run: |
           grep -q "ALL STEPS SUCCEEDED" e2e-full.log

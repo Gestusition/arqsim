@@ -9,6 +9,7 @@
 //      sender:50000  <--ACK---  channel:50011  <--ACK---  receiver:50020
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #include "channel/loss_model.hpp"
 #include "net/udp_socket.hpp"
@@ -56,7 +57,8 @@ public:
     ChannelEmulator(ChannelConfig cfg, std::size_t frameBytesHint);
 
     /// Runs until *stop becomes true. Sockets are bound inside run().
-    void run(const std::atomic<bool>& stop);
+    /// Optionally records the sequence number for each dropped DATA datagram.
+    void run(const std::atomic<bool>& stop, std::vector<std::uint32_t>* droppedData = nullptr);
 
     const ChannelStats& stats() const { return stats_; }
     Modulation modulation() const { return mod_; }
