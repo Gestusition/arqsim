@@ -54,6 +54,8 @@ ctest --test-dir build              # unit + end-to-end tests
 
 The produced `build/arqsim.exe` is statically linked.
 
+The GitHub release archives include the executable and the demo image. From the extracted directory, run `.\arqsim.exe compare --loss 17` on Windows or `./arqsim compare --loss 17` on Linux and macOS.
+
 ## Run the demo or the full study
 
 On Windows, `.\run.cmd` and `.\run.cmd -Preset quick` select the same workflow. On Linux and macOS, `./run` and `./run --preset quick` do the same.
@@ -229,11 +231,12 @@ The committed [`results/`](results/) were produced on Windows. See [Emulation ac
 | [`ci.yml`](.github/workflows/ci.yml) → **e2e full study** | every Monday, or by hand (*Run workflow*) | runs `./run --preset all` (1 025 runs) on Ubuntu and checks the `BEST OVERALL` verdict |
 | [`release.yml`](.github/workflows/release.yml) | pushing a tag `v*` | builds and tests on all three platforms, then publishes `arqsim-<tag>-linux-x86_64.tar.gz`, `-macos-arm64.tar.gz` and `-windows-x86_64.zip` as a GitHub release |
 
-Publishing a release:
+To publish a release, tag the merged commit with the version in `CMakeLists.txt`.
 
 ```bash
-git tag v1.0.1                  # must match project(VERSION) in CMakeLists.txt
-git push origin v1.0.1
+tag=vX.Y.Z                      # replace X.Y.Z with project(VERSION)
+git tag -a "$tag" -m "arqsim $tag"
+git push origin "$tag"
 ```
 
 [Dependabot](.github/dependabot.yml) checks the GitHub Actions used by these workflows every Monday and opens one grouped PR when they have updates.

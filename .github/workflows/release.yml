@@ -1,7 +1,7 @@
 name: release
 
-# Pushing a version tag (e.g. `git tag v1.0.1 && git push origin v1.0.1`) builds and tests
-# arqsim on Linux, macOS and Windows and publishes the binaries as a GitHub release.
+# Pushing a version tag builds and tests arqsim on Linux, macOS and Windows,
+# then publishes the binaries and demo image as a GitHub release.
 on:
   push:
     tags: ["v*"]
@@ -45,12 +45,21 @@ jobs:
           pkg="arqsim-$TAG-${{ matrix.name }}"
           mkdir -p "dist/$pkg"
           cp "$bin" README.md "dist/$pkg/"
+          cp -R assets "dist/$pkg/"
           reported=$("dist/$pkg/arqsim$ext" version | tr -d '\r')
           echo "$reported"
           if [ "$reported" != "arqsim ${TAG#v}" ]; then
             echo "::error::tag $TAG does not match '$reported' (update project(VERSION) in CMakeLists.txt)"
             exit 1
           fi
+          (
+            cd "dist/$pkg"
+            "./arqsim$ext" compare --loss 17 --max-time 25 --out ../../release-smoke
+            for protocol in sw gbn; do
+              cmp assets/NationalGeographic_2572187_16x9.avif "../../release-smoke/received_${protocol}.avif"
+            done
+            test -s ../../release-smoke/report.html
+          )
           cd dist
           if [ "$RUNNER_OS" = Windows ]; then 7z a -tzip "$pkg.zip" "$pkg" >/dev/null
           else tar -czf "$pkg.tar.gz" "$pkg"; fi
