@@ -4,7 +4,7 @@
 // ----------------------------------------------------------------------------
 //  Packet loss rate and two-server comparison parameters can be changed:
 //    1) Directly here in code (edit kPacketLoss and rebuild), OR
-//    2) From the terminal via `--loss 0.05` (or `--loss 5%`) / `.\run.ps1 -Loss 0.05`.
+//    2) From the terminal via `--loss 0.05`, `--loss 5%`, or `.\run.ps1 -Loss 5`.
 // ============================================================================
 #include <cstddef>
 #include <cstdint>

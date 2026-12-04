@@ -17,14 +17,19 @@ public:
             std::string a = argv[i];
             if (a.rfind("--", 0) == 0) {
                 std::string key = a.substr(2), val = "1";
+                bool implicit = false;
                 auto eq = key.find('=');
                 if (eq != std::string::npos) {
                     val = key.substr(eq + 1);
                     key = key.substr(0, eq);
                 } else if (i + 1 < argc && !(argv[i + 1][0] == '-' && argv[i + 1][1] == '-')) {
                     val = argv[++i];
+                } else {
+                    implicit = true;
                 }
                 opts_[key] = val;
+                if (implicit) implicit_.insert(key);
+                else implicit_.erase(key);
             } else if (a == "-h") {
                 opts_["help"] = "1";
             } else {
@@ -49,11 +54,12 @@ public:
             throw std::runtime_error("option --" + k + " expects a number, got '" + it->second + "'");
         return v;
     }
-    /// Probability in [0, 1): accepts either decimal ("0.05") or percentage ("5%").
+    /// A fraction below 1 ("0.17") or a percent ("17%", "17", "17.5").
     double prob(const std::string& k, double def) const {
         used_.insert(k);
         auto it = opts_.find(k);
         if (it == opts_.end()) return def;
+        if (implicit_.count(k)) throw std::runtime_error("option --" + k + " requires a probability");
         std::string s = it->second;
         bool isPct = false;
         if (!s.empty() && s.back() == '%') {
@@ -64,7 +70,7 @@ public:
         double v = std::strtod(s.c_str(), &end);
         if (end == s.c_str() || *end != '\0')
             throw std::runtime_error("option --" + k + " expects a probability (e.g. 0.05 or 5%), got '" + it->second + "'");
-        return isPct ? v / 100.0 : v;
+        return isPct || v >= 1.0 ? v / 100.0 : v;
     }
     bool flag(const std::string& k) const {
         used_.insert(k);
@@ -109,6 +115,7 @@ public:
 
 private:
     std::map<std::string, std::string> opts_;
+    std::set<std::string> implicit_;
     std::vector<std::string> positional_;
     mutable std::set<std::string> used_;
 };

@@ -311,11 +311,16 @@ bool singleSweep(const Table& q) {
             });
         };
         long r0 = at(0), rl = at(lossMax);
-        if (r0 != kNone && rl != kNone)
+        if (lossMax > 0 && r0 != kNone && rl != kNone)
             line("%-4s %7.1f kbit/s without loss, %7.1f kbit/s at %.0f %% loss (%.1f retransmissions)", upper(p).c_str(),
                  thr(q, r0), thr(q, rl), 100 * lossMax, retx(q, rl));
+        else if (rl != kNone)
+            line("%-4s %7.1f kbit/s at %g %% loss (%.1f retransmissions)", upper(p).c_str(),
+                 thr(q, rl), 100 * lossMax, retx(q, rl));
         Rank k{p};
-        for (std::size_t r : where(q, [&](std::size_t i) { return q.get(i, "protocol") == p && q.num(i, "loss") > 0; }))
+        for (std::size_t r : where(q, [&](std::size_t i) {
+                 return q.get(i, "protocol") == p && (lossMax == 0 || q.num(i, "loss") > 0);
+             }))
             k.thr += thr(q, long(r)), k.retx += retx(q, long(r)), ++k.n;
         if (k.n) rank.push_back({p, k.thr / k.n, k.retx / k.n, k.n});
     }
@@ -328,7 +333,8 @@ bool singleSweep(const Table& q) {
         rest += b;
     }
     std::printf("\n  BEST IN THIS RUN: %s\n", upper(rank[0].p).c_str());
-    std::printf("    because it has the highest mean throughput under loss (%.1f kbit/s vs %s),\n", rank[0].thr, rest.c_str());
+    std::printf("    because it has the highest mean throughput %s (%.1f kbit/s vs %s),\n",
+                lossMax > 0 ? "under loss" : "without loss", rank[0].thr, rest.c_str());
     std::printf("    with %.1f retransmissions per run on average. Run the full study for the complete verdict.\n",
                 rank[0].retx);
     return true;

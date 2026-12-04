@@ -70,7 +70,7 @@ The produced `build/arqsim.exe` is statically linked.
 
 | Option | What runs | Time |
 |--------|-----------|------|
-| `quick` (default) | build, tests, two image transfers, quick sweep (36 short runs), conclusion | target: 90 s or less |
+| `quick` (default) | build, tests, two image transfers, quick sweep (18 short runs at the selected loss), conclusion | target: 90 s or less |
 | `all` | same image comparison, then the full experiment sweep (1 025 runs) | several minutes |
 | `--no-sweep` / `-NoSweep` | build, tests and two image transfers | depends on build and network settings |
 
@@ -80,7 +80,7 @@ CI runs the same script as an end-to-end test on all three platforms (see [CI/CD
 
 The comparison sends the bundled image once with Stop-and-Wait and once with Go-Back-N. The `compare` command acts as Server 1 and launches `server-recv` as Server 2 for each transfer. Both protocols use the same UDP endpoints, link settings and random seed. Open `out/comparison/report.html` to see the original and received images, SHA-256 checks and performance charts.
 
-Change the default loss in `src/config.hpp` (`kPacketLoss`) or pass `-Loss` on Windows or `--loss` on Linux and macOS. This setting controls the DATA and ACK loss for both image transfers. The sweep uses the loss values defined by its preset.
+Change the default loss in `src/config.hpp` (`kPacketLoss`) or pass `-Loss` on Windows or `--loss` on Linux and macOS. For example, `17`, `17%`, and `0.17` all select 17% DATA and ACK loss for both image transfers and every run of the `quick` preset. The full-study presets use their own loss matrices.
 
 At the end it prints a **Conclusion** (`arqsim conclude <dir>`, written in C++), computed from the CSV files of that run (nothing is hard-coded):
 
@@ -198,7 +198,7 @@ The committed [`results/`](results/) were produced on Windows. See [Emulation ac
 | Workflow | Trigger | What it does |
 |----------|---------|--------------|
 | [`ci.yml`](.github/workflows/ci.yml) → **build + unit tests** | every pull request and push to `main` | builds with CMake and runs `ctest` on Ubuntu, macOS and Windows |
-| [`ci.yml`](.github/workflows/ci.yml) → **e2e** | every pull request and push to `main`, after the build | runs the quick preset at 10% packet loss on all three platforms, checks the 90-second target, both receiver launches, the received images, the HTML/CSV report and the sweep outputs. Logs and `out/` are uploaded as artifacts. |
+| [`ci.yml`](.github/workflows/ci.yml) → **e2e** | every pull request and push to `main`, after the build | checks the same terminal-selected loss in the image transfers and quick preset on all three platforms, along with the 90-second target, both receiver launches, the received images and the report. Logs and `out/` are uploaded as artifacts. |
 | [`ci.yml`](.github/workflows/ci.yml) → **e2e full study** | every Monday, or by hand (*Run workflow*) | runs the complete `./run` (1 025 runs) on Ubuntu and checks the `BEST OVERALL` verdict |
 | [`release.yml`](.github/workflows/release.yml) | pushing a tag `v*` | builds and tests on all three platforms, then publishes `arqsim-<tag>-linux-x86_64.tar.gz`, `-macos-arm64.tar.gz` and `-windows-x86_64.zip` as a GitHub release |
 

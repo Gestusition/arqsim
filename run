@@ -3,7 +3,7 @@
 # between separate UDP processes, and runs the selected preset and conclusion.
 #
 #   ./run                 build + tests + 2-server image compare + preset 'quick' (<1.5 min)
-#   ./run --loss 10%      override packet loss from terminal
+#   ./run --loss 10       set packet loss to 10% for the image and quick preset
 #   ./run --preset NAME   choose preset (default: quick; use 'all' for full sweep)
 #   ./run --proto1 sw --proto2 sr --input PATH --open
 #   ./run --no-sweep      skip preset sweep
@@ -119,8 +119,10 @@ fi
 if [ "$NOSWEEP" = 0 ]; then
     RES="$OUT/$PRESET"
     step "Ready preset sweep: '$PRESET'"
-    if [ -n "$JOBS" ]; then arq "sweep $PRESET" sweep --preset "$PRESET" --out "$RES" --jobs "$JOBS"
-    else arq "sweep $PRESET" sweep --preset "$PRESET" --out "$RES"; fi
+    set -- sweep --preset "$PRESET" --out "$RES"
+    [ -n "$JOBS" ] && set -- "$@" --jobs "$JOBS"
+    [ "$PRESET" = quick ] && [ -n "$LOSS" ] && set -- "$@" --loss "$LOSS"
+    arq "sweep $PRESET" "$@"
 
     step "Conclusion"
     arq conclude conclude "$RES"

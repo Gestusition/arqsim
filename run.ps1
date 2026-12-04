@@ -6,7 +6,7 @@
 .DESCRIPTION
   Packet loss can be configured in two ways:
     1) In code: edit `kPacketLoss` in `src/config.hpp` and run `.\run`
-    2) From terminal: pass `-Loss 0.10` or `-Loss 10%`
+    2) From terminal: pass `-Loss 0.10`, `-Loss 10%`, or `-Loss 10`
 
   The default `quick` preset targets under 1.5 minutes on the demo settings.
   Larger presets selected with `-Preset <name>` can take longer.
@@ -138,10 +138,12 @@ if ($Open -and -not $failures.Contains('compare') -and (Test-Path $reportHtml)) 
 
 # ------------------------------------- ready preset sweep + conclusion
 if (-not $NoSweep) {
-    $jobArgs   = if ($Jobs -gt 0) { @('--jobs', "$Jobs") } else { @() }
     $presetOut = Join-Path $out $Preset
+    $sweepArgs = @('sweep', '--preset', $Preset, '--out', $presetOut)
+    if ($Jobs -gt 0) { $sweepArgs += @('--jobs', "$Jobs") }
+    if ($Preset -ceq 'quick' -and $Loss) { $sweepArgs += @('--loss', $Loss) }
     Write-Step ("Ready preset sweep: '{0}'" -f $Preset)
-    Invoke-Arq ("sweep $Preset") (@('sweep', '--preset', $Preset, '--out', $presetOut) + $jobArgs)
+    Invoke-Arq ("sweep $Preset") $sweepArgs
 
     Write-Step 'Conclusion'
     Invoke-Arq 'conclude' @('conclude', $presetOut)

@@ -366,7 +366,7 @@ int cmdPresets() {
         std::printf("  %-11s %-78s %4zu runs\n", p.name.c_str(), p.description.c_str(), n);
     }
     std::printf("\n  'all' runs every preset except 'quick'. Override repetitions with --reps,\n"
-                "  file size with --file-kb.\n\n");
+                "  file size with --file-kb, and quick preset loss with --loss.\n\n");
     return 0;
 }
 
@@ -376,6 +376,13 @@ int runPreset(const Preset& preset, const Args& a, const fs::path& outRoot) {
     plan.jobs = int(a.num("jobs", defaultJobs()));
     if (a.has("file-kb")) plan.fileBytes = std::size_t(a.num("file-kb", 50) * 1000);
     if (a.has("seed")) plan.baseSeed = std::uint32_t(a.num("seed", plan.baseSeed));
+    if (preset.name == "quick") {
+        const double loss = a.prob("loss", plan.losses.front());
+        if (!(loss >= 0.0 && loss < 1.0)) throw std::runtime_error("loss probability must be in [0, 1)");
+        plan.losses = {loss};
+        std::printf("\n  Quick preset DATA/ACK loss: %g%% (%s)\n", loss * 100.0,
+                    a.has("loss") ? "terminal --loss" : "code default src/config.hpp");
+    }
     fs::path dir = outRoot;
     fs::create_directories(dir);
 
@@ -428,6 +435,7 @@ int cmdSweep(const Args& a) {
     if (a.has("preset")) {
         const std::string name = a.str("preset");
         a.str("reps"); a.str("file-kb"); a.str("seed"); a.str("jobs");
+        if (name == "quick") a.str("loss");  // parsed by runPreset
         warnUnused(a);
         if (name == "all") {
             for (const auto& p : builtinPresets())
@@ -709,7 +717,7 @@ int cmdServerRecv(const Args& a) {
             std::printf("server-recv (Server 2): %s listening on %s:%u (ACKs -> Server 1 %s:%u)\n",
                         protoLabel(arqCfg.protocol, arqCfg.effectiveWindow()).c_str(), s2Host.c_str(), s2Port,
                         s1Host.c_str(), s1Port);
-            std::printf("server-recv (Server 2): DATA loss %.1f%%, ACK loss %.1f%% (%s), RTT %.0f ms, link %.1f Mbit/s\n",
+            std::printf("server-recv (Server 2): DATA loss %.8g%%, ACK loss %.8g%% (%s), RTT %.0f ms, link %.1f Mbit/s\n",
                         loss * 100.0, ackLoss * 100.0, cliLoss ? "CLI --loss" : "code default src/config.hpp",
                         rttMs, rateMbps);
             std::fflush(stdout);
@@ -926,7 +934,7 @@ int cmdCompare(const Args& a, const std::string& executable) {
 
     std::printf("\n== Two-Server Real-Image Protocol Comparison (1 run per protocol)\n");
     std::printf("   image       : %s (%zu bytes)\n", input.c_str(), imageBytes.size());
-    std::printf("   packet loss : %.1f%% (%s)\n", loss * 100.0,
+    std::printf("   packet loss : %.8g%% (%s)\n", loss * 100.0,
                 cliLoss ? "selected from terminal (--loss)" : "default from code (src/config.hpp)");
     std::printf("   RTT / link  : %.0f ms / %.1f Mbit/s\n", rttMs, rateMbps);
     std::printf("   servers     : Server 1 %s:%u  <-->  Server 2 %s:%u\n\n",
@@ -977,10 +985,10 @@ int cmdCompare(const Args& a, const std::string& executable) {
 
     if (r1.completed && r2.completed && r1.throughputKbps > 0 && r2.throughputKbps > 0) {
         if (r2.throughputKbps >= r1.throughputKbps)
-            std::printf("  Speedup : %s is %.2fx faster than %s at %.1f%% packet loss\n",
+            std::printf("  Speedup : %s is %.2fx faster than %s at %.8g%% packet loss\n",
                         l2.c_str(), r2.throughputKbps / r1.throughputKbps, l1.c_str(), loss * 100.0);
         else
-            std::printf("  Speedup : %s is %.2fx faster than %s at %.1f%% packet loss\n",
+            std::printf("  Speedup : %s is %.2fx faster than %s at %.8g%% packet loss\n",
                         l1.c_str(), r1.throughputKbps / r2.throughputKbps, l2.c_str(), loss * 100.0);
     }
     std::printf("  Images  : %s , %s\n", (outDir / rx1Rel).string().c_str(), (outDir / rx2Rel).string().c_str());

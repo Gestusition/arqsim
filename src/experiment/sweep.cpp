@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <tuple>
 
+#include "config.hpp"
 #include "net/udp_socket.hpp"
 
 namespace arq {
@@ -353,10 +354,10 @@ std::vector<Preset> builtinPresets() {
     {  // 7) Quick smoke/demo run (~1 minute).
         Preset p;
         p.name = "quick";
-        p.description = "Fast demo: SW/GBN/SR, 2 loss rates, 2 RTTs, 3 runs, 20 kB file";
+        p.description = "Fast demo: SW/GBN/SR, selected loss, 2 RTTs, 3 runs, 20 kB file";
         p.plan.protocols = {SW, GBN, SR};
         p.plan.windows = {8};
-        p.plan.losses = {0.0, 0.05};
+        p.plan.losses = {defaults::kPacketLoss};
         p.plan.rtts = {10, 50};
         p.plan.repetitions = 3;
         p.plan.fileBytes = 20000;

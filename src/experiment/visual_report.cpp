@@ -30,6 +30,12 @@ std::string fmtNum(double v, int prec = 1) {
     return b;
 }
 
+std::string fmtLoss(double probability) {
+    char b[64];
+    std::snprintf(b, sizeof(b), "%.8g%%", probability * 100.0);
+    return b;
+}
+
 std::string shortHash(const std::string& h) {
     return h.size() > 16 ? h.substr(0, 16) + "..." : h;
 }
@@ -47,7 +53,8 @@ void writeVisualCompareHtml(const std::string& htmlPath, const VisualCompareRepo
 
     const auto& r1 = spec.proto1.result;
     const auto& r2 = spec.proto2.result;
-    const double lossPct = r1.spec.channel.dataLoss * 100.0;
+    const auto dataLoss = fmtLoss(r1.spec.channel.dataLoss);
+    const auto ackLoss = fmtLoss(r1.spec.channel.ackLoss);
     const double rttMs = r1.spec.channel.rttMs;
     const double rateMbps = r1.linkRateBps / 1e6;
     const bool bothPass = r1.integrityPass && r2.integrityPass;
@@ -66,15 +73,15 @@ void writeVisualCompareHtml(const std::string& htmlPath, const VisualCompareRepo
             winnerLabel = spec.proto2.label;
             verdict = spec.proto2.label + " achieved " + speedupStr + " higher throughput than " + spec.proto1.label +
                       " (" + fmtNum(r2.transferMs, 1) + " ms vs " + fmtNum(r1.transferMs, 1) + " ms) at " +
-                      fmtNum(lossPct, 1) + "% packet loss.";
+                      dataLoss + " packet loss.";
         } else if (r1.throughputKbps > r2.throughputKbps && r2.throughputKbps > 0) {
             speedupStr = fmtNum(r1.throughputKbps / r2.throughputKbps, 2) + "x";
             winnerLabel = spec.proto1.label;
             verdict = spec.proto1.label + " achieved " + speedupStr + " higher throughput than " + spec.proto2.label +
                       " (" + fmtNum(r1.transferMs, 1) + " ms vs " + fmtNum(r2.transferMs, 1) + " ms) at " +
-                      fmtNum(lossPct, 1) + "% packet loss.";
+                      dataLoss + " packet loss.";
         } else {
-            verdict = "Both protocols achieved equivalent throughput at " + fmtNum(lossPct, 1) + "% packet loss.";
+            verdict = "Both protocols achieved equivalent throughput at " + dataLoss + " packet loss.";
         }
     } else {
         verdict = "One or more transfers did not complete within the timeout guard.";
@@ -222,7 +229,7 @@ table.grid tbody tr:hover td { background:#fafbfc }
     <span>arqsim · Two-Server ARQ Lab</span>
   </a>
   <div class="mid">
-   <span class="chip">packet loss <b>)HTML" << fmtNum(lossPct, 1) << R"HTML(%</b></span>
+   <span class="chip">packet loss <b>)HTML" << dataLoss << R"HTML(</b></span>
    <span class="chip">RTT <b>)HTML" << fmtNum(rttMs, 0) << R"HTML( ms</b></span>
    <span class="chip">link <b>)HTML" << htmlEscape(spec.server1Addr) << " &rarr; " << htmlEscape(spec.server2Addr) << R"HTML(</b></span>
   </div>
@@ -260,8 +267,7 @@ table.grid tbody tr:hover td { background:#fafbfc }
 </div>
 
 <dl class="card stats">
-  <div><dt>DATA / ACK loss</dt><dd>)HTML" << fmtNum(lossPct, 1) << "% / "
-      << fmtNum(r1.spec.channel.ackLoss * 100.0, 1) << R"HTML(%</dd></div>
+  <div><dt>DATA / ACK loss</dt><dd>)HTML" << dataLoss << " / " << ackLoss << R"HTML(</dd></div>
   <div><dt>RTT</dt><dd>)HTML" << fmtNum(rttMs, 0) << R"HTML( ms</dd></div>
   <div><dt>Image Size</dt><dd>)HTML" << fmtNum(double(r1.spec.fileBytes) / 1000.0, 1) << R"HTML( kB</dd></div>
   <div><dt>Packets</dt><dd>)HTML" << r1.packets << R"HTML(</dd></div>
@@ -336,7 +342,7 @@ table.grid tbody tr:hover td { background:#fafbfc }
   <header>
     <div>
       <h2>Performance Charts</h2>
-      <p class="note">Direct comparison under identical packet loss ()HTML" << fmtNum(lossPct, 1) << R"HTML(%) and random seed</p>
+      <p class="note">Direct comparison under identical packet loss ()HTML" << dataLoss << R"HTML() and random seed</p>
     </div>
   </header>
   <div class="bars-grid">
