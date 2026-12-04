@@ -37,7 +37,8 @@ double theoreticalUtilization(int window, std::size_t frameBytes, double rateBps
     return std::min(1.0, double(window) * tx / (rttMs + tx));
 }
 
-RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fileOverride) {
+RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fileOverride,
+                        std::vector<std::uint8_t>* receivedOut) {
     RunResult r;
     r.spec = spec;
 
@@ -79,6 +80,7 @@ RunResult runExperiment(const RunSpec& spec, const std::vector<std::uint8_t>* fi
     r.sha256Received = Sha256::hex(receiver.data());
     r.bytesReceived = receiver.data().size();
     r.integrityPass = tx.completed && r.bytesReceived == file.size() && r.sha256Sent == r.sha256Received;
+    if (receivedOut) *receivedOut = receiver.data();
 
     r.transferMs = tx.transferMs;
     // An aborted transfer delivered nothing usable: its goodput is zero.

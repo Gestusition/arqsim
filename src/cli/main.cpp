@@ -17,6 +17,7 @@
 #include "channel/emulator.hpp"
 #include "cli/args.hpp"
 #include "cli/conclude.hpp"
+#include "config.hpp"
 #include "core/checksum.hpp"
 #include "core/clock.hpp"
 #include "core/log.hpp"
@@ -26,6 +27,7 @@
 #include "experiment/svg_chart.hpp"
 #include "experiment/sweep.hpp"
 #include "experiment/table.hpp"
+#include "experiment/visual_report.hpp"
 #include "net/udp_socket.hpp"
 #include "phy/modulation.hpp"
 
@@ -57,6 +59,9 @@ void printHelp() {
         "USAGE\n"
         "  arqsim <command> [options]\n\n"
         "COMMANDS\n"
+        "  compare    Compare 2 protocols over a real image between 2 servers (HTML + terminal)\n"
+        "  server-recv  Server 2 (Receiver Server) with built-in UDP link loss/RTT\n"
+        "  server-send  Server 1 (Sender Server) sending a real image to Server 2\n"
         "  run        Run one configuration (sender, channel, receiver over localhost UDP)\n"
         "  sweep      Run an experiment matrix or a built-in preset, write CSV + SVG figures\n"
         "  presets    List built-in experiment presets\n"
@@ -129,10 +134,10 @@ ArqConfig arqFromArgs(const Args& a) {
 
 ChannelConfig channelFromArgs(const Args& a) {
     ChannelConfig c;
-    c.rttMs = a.num("rtt", 50.0);
+    c.rttMs = a.num("rtt", defaults::kRttMs);
     c.jitterMs = a.num("jitter", 0.0);
-    c.dataLoss = a.num("loss", 0.0);
-    c.ackLoss = a.num("ack-loss", c.dataLoss);
+    c.dataLoss = a.prob("loss", 0.0);
+    c.ackLoss = a.prob("ack-loss", c.dataLoss);
     if (c.dataLoss < 0 || c.dataLoss >= 1 || c.ackLoss < 0 || c.ackLoss >= 1)
         throw std::runtime_error("loss probabilities must be in [0, 1)");
     const std::string lm = a.str("loss-model", "bernoulli");
@@ -623,6 +628,264 @@ int cmdSender(const Args& a) {
     return st.completed ? 0 : 1;
 }
 
+// -------------------------------------------- two-server mode & visual compare
+void writeBinaryFile(const std::string& path, const std::vector<std::uint8_t>& data) {
+    ensureParent(path);
+    std::ofstream f(path, std::ios::binary);
+    if (!f) throw std::runtime_error("cannot write output file " + path);
+    f.write(reinterpret_cast<const char*>(data.data()), std::streamsize(data.size()));
+}
+
+std::string protoLabel(ProtocolKind p, int win) {
+    if (p == ProtocolKind::StopAndWait) return "Stop-and-Wait (N=1)";
+    if (p == ProtocolKind::GoBackN) return "Go-Back-N (N=" + std::to_string(win) + ")";
+    return "Selective Repeat (N=" + std::to_string(win) + ")";
+}
+
+int cmdServerRecv(const Args& a) {
+    ArqConfig arqCfg = arqFromArgs(a);
+    arqCfg.session = 0;  // accept first session from Server 1
+    const std::string s1Host = a.str("server1-host", defaults::kServer1Host);
+    const std::uint16_t s1Port = std::uint16_t(a.num("server1-port", defaults::kServer1Port));
+    const std::string s2Host = a.str("server2-host", defaults::kServer2Host);
+    const std::uint16_t s2Port = std::uint16_t(a.num("server2-port", defaults::kServer2Port));
+    const bool cliLoss = a.has("loss");
+    const double loss = a.prob("loss", defaults::kPacketLoss);
+    const double ackLoss = a.prob("ack-loss", loss);
+    if (loss < 0 || loss >= 1 || ackLoss < 0 || ackLoss >= 1)
+        throw std::runtime_error("loss probabilities must be in [0, 1)");
+    const double rttMs = a.num("rtt", defaults::kRttMs);
+    const double rateMbps = a.num("rate-mbps", defaults::kRateMbps);
+    const std::uint32_t seed = std::uint32_t(a.num("seed", 2026));
+    const std::string out = a.str("out", "received_image.avif");
+    const double idle = a.num("idle", 120.0) * 1000.0;
+    Trace::instance().enable(a.flag("verbose"));
+    warnUnused(a);
+
+    // Server 2 binds s2Port externally and internally fronts ArqReceiver with the UDP link model.
+    const std::uint16_t internalRxPort = std::uint16_t(s2Port + 1);
+    const std::uint16_t internalAckPort = std::uint16_t(s2Port + 2);
+
+    ChannelConfig chCfg;
+    chCfg.rttMs = rttMs;
+    chCfg.dataLoss = loss;
+    chCfg.ackLoss = ackLoss;
+    chCfg.rateBps = rateMbps * 1e6;
+    chCfg.seed = seed;
+    chCfg.sender = {s1Host, s1Port};
+    chCfg.dataIn = {s2Host, s2Port};
+    chCfg.ackIn = {s2Host, internalAckPort};
+    chCfg.receiver = {s2Host, internalRxPort};
+
+    arqCfg.rttMs = rttMs;
+    arqCfg.receiverLocal = {s2Host, internalRxPort};
+    arqCfg.channelAck = {s2Host, internalAckPort};
+
+    ChannelEmulator ch(chCfg, arqCfg.payloadBytes + kHeaderSize);
+    ArqReceiver rx(arqCfg);
+    std::atomic<bool> stopCh{false};
+    std::signal(SIGINT, onSignal);
+
+    std::printf("server-recv (Server 2): %s listening on %s:%u (ACKs -> Server 1 %s:%u)\n",
+                protoLabel(arqCfg.protocol, arqCfg.effectiveWindow()).c_str(), s2Host.c_str(), s2Port,
+                s1Host.c_str(), s1Port);
+    std::printf("server-recv (Server 2): packet loss %.1f%% (%s), RTT %.0f ms, link %.1f Mbit/s\n",
+                loss * 100.0, cliLoss ? "CLI --loss" : "code default src/config.hpp", rttMs, rateMbps);
+    std::fflush(stdout);
+
+    std::thread chThread([&] { ch.run(stopCh); });
+    for (int i = 0; i < 2000 && !ch.ready.load(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+    ReceiverStats st = rx.run(g_stop, idle);
+    stopCh = true;
+    chThread.join();
+
+    writeBinaryFile(out, rx.data());
+    const auto& cs = ch.stats();
+    std::printf("server-recv (Server 2): %s, %zu bytes saved -> %s\n", st.finished ? "FIN received" : "stopped",
+                rx.data().size(), out.c_str());
+    std::printf("server-recv (Server 2): sha256 %s\n", Sha256::hex(rx.data()).c_str());
+    std::printf("server-recv (Server 2): link dropped %llu DATA / %llu ACK | recv data %llu, dup %llu, ooo %llu\n",
+                (unsigned long long)cs.dataDropped.load(), (unsigned long long)cs.ackDropped.load(),
+                (unsigned long long)st.dataReceived, (unsigned long long)st.duplicates,
+                (unsigned long long)st.outOfOrder);
+    return st.finished ? 0 : 1;
+}
+
+int cmdServerSend(const Args& a) {
+    ArqConfig cfg = arqFromArgs(a);
+    const std::string s1Host = a.str("server1-host", defaults::kServer1Host);
+    const std::uint16_t s1Port = std::uint16_t(a.num("server1-port", defaults::kServer1Port));
+    const std::string s2Host = a.str("server2-host", defaults::kServer2Host);
+    const std::uint16_t s2Port = std::uint16_t(a.num("server2-port", defaults::kServer2Port));
+    const std::string input = a.str("input", defaults::kImagePath);
+    cfg.rttMs = a.num("rtt", defaults::kRttMs);
+    cfg.senderLocal = {s1Host, s1Port};
+    cfg.channelData = {s2Host, s2Port};
+    Trace::instance().enable(a.flag("verbose"));
+    warnUnused(a);
+
+    std::vector<std::uint8_t> file = readFile(input);
+    cfg.session = std::uint16_t(1 + (std::chrono::steady_clock::now().time_since_epoch().count() % 65534));
+    std::printf("server-send (Server 1): %s, %zu bytes (%s) from %s:%u -> Server 2 %s:%u\n",
+                protoLabel(cfg.protocol, cfg.effectiveWindow()).c_str(), file.size(), input.c_str(),
+                s1Host.c_str(), s1Port, s2Host.c_str(), s2Port);
+    std::printf("server-send (Server 1): sha256 %s\n", Sha256::hex(file).c_str());
+    std::fflush(stdout);
+
+    auto s = ArqSender::create(cfg);
+    SenderStats st = s->run(file);
+    const double kbps = st.transferMs > 0 ? double(file.size()) * 8.0 / st.transferMs : 0.0;
+    std::printf("server-send (Server 1): %s in %.1f ms, throughput %.1f kbit/s\n",
+                st.completed ? "completed" : "ABORTED", st.transferMs, kbps);
+    std::printf("server-send (Server 1): packets %llu, data tx %llu, retx %llu, timeouts %llu, ACK %llu\n",
+                (unsigned long long)st.packets, (unsigned long long)st.dataTransmissions,
+                (unsigned long long)st.retransmissions, (unsigned long long)st.timeouts,
+                (unsigned long long)st.acksReceived);
+    return st.completed ? 0 : 1;
+}
+
+int cmdCompare(const Args& a) {
+    ProtocolKind p1, p2;
+    const std::string p1Str = a.str("proto1", defaults::kProto1);
+    const std::string p2Str = a.str("proto2", defaults::kProto2);
+    if (!parseProtocol(p1Str, p1)) throw std::runtime_error("unknown --proto1 " + p1Str);
+    if (!parseProtocol(p2Str, p2)) throw std::runtime_error("unknown --proto2 " + p2Str);
+
+    const bool cliLoss = a.has("loss");
+    const double loss = a.prob("loss", defaults::kPacketLoss);
+    const double ackLoss = a.prob("ack-loss", loss);
+    if (loss < 0 || loss >= 1 || ackLoss < 0 || ackLoss >= 1)
+        throw std::runtime_error("loss probabilities must be in [0, 1)");
+
+    const double rttMs = a.num("rtt", defaults::kRttMs);
+    const int win = int(a.num("win", defaults::kWindow));
+    const std::size_t payload = std::size_t(a.num("payload", double(defaults::kPayloadBytes)));
+    const double rateMbps = a.num("rate-mbps", defaults::kRateMbps);
+    const std::uint32_t seed = std::uint32_t(a.num("seed", 2026));
+    const std::string input = a.str("input", defaults::kImagePath);
+    const fs::path outDir = a.str("out", "out/comparison");
+    const std::string s1Host = a.str("server1-host", defaults::kServer1Host);
+    const std::uint16_t s1Port = std::uint16_t(a.num("server1-port", defaults::kServer1Port));
+    const std::string s2Host = a.str("server2-host", defaults::kServer2Host);
+    const std::uint16_t s2Port = std::uint16_t(a.num("server2-port", defaults::kServer2Port));
+    RtoMode rtoMode = RtoMode::Adaptive;
+    if (!parseRtoMode(a.str("rto", "adaptive"), rtoMode)) throw std::runtime_error("unknown --rto");
+    const bool useNak = a.flag("nak");
+    Trace::instance().enable(a.flag("verbose"));
+    warnUnused(a);
+
+    std::vector<std::uint8_t> imageBytes = readFile(input);
+    fs::create_directories(outDir);
+    const fs::path srcPath(input);
+    const std::string imgName = srcPath.filename().string();
+    const std::string imgExt = srcPath.has_extension() ? srcPath.extension().string() : ".bin";
+    const std::string origCopyRel = "original_" + imgName;
+    writeBinaryFile((outDir / origCopyRel).string(), imageBytes);
+
+    auto runOne = [&](ProtocolKind proto, const std::string& tag, std::uint16_t portBump,
+                      std::vector<std::uint8_t>& receivedOut) -> RunResult {
+        RunSpec spec;
+        spec.arq.protocol = proto;
+        spec.arq.window = win;
+        spec.arq.payloadBytes = payload;
+        spec.arq.rttMs = rttMs;
+        spec.arq.rtoMode = rtoMode;
+        spec.arq.useNak = useNak;
+        spec.arq.senderLocal = {s1Host, std::uint16_t(s1Port + portBump)};
+        spec.arq.channelData = {s2Host, std::uint16_t(s2Port + portBump)};
+        spec.arq.receiverLocal = {s2Host, std::uint16_t(s2Port + portBump + 1)};
+        spec.arq.channelAck = {s2Host, std::uint16_t(s2Port + portBump + 2)};
+
+        spec.channel.rttMs = rttMs;
+        spec.channel.dataLoss = loss;
+        spec.channel.ackLoss = ackLoss;
+        spec.channel.rateBps = rateMbps * 1e6;
+        spec.channel.sender = spec.arq.senderLocal;
+        spec.channel.dataIn = spec.arq.channelData;
+        spec.channel.ackIn = spec.arq.channelAck;
+        spec.channel.receiver = spec.arq.receiverLocal;
+        spec.seed = seed;
+        spec.repetition = 1;
+
+        std::printf("  [%s] Server 1 (%s:%u) -> Server 2 (%s:%u) | %s ...\n", tag.c_str(),
+                    s1Host.c_str(), s1Port, s2Host.c_str(), s2Port,
+                    protoLabel(proto, spec.arq.effectiveWindow()).c_str());
+        std::fflush(stdout);
+        return runExperiment(spec, &imageBytes, &receivedOut);
+    };
+
+    std::printf("\n== Two-Server Real-Image Protocol Comparison (1 run per protocol)\n");
+    std::printf("   image       : %s (%zu bytes)\n", input.c_str(), imageBytes.size());
+    std::printf("   packet loss : %.1f%% (%s)\n", loss * 100.0,
+                cliLoss ? "selected from terminal (--loss)" : "default from code (src/config.hpp)");
+    std::printf("   RTT / link  : %.0f ms / %.1f Mbit/s\n", rttMs, rateMbps);
+    std::printf("   servers     : Server 1 %s:%u  <-->  Server 2 %s:%u\n\n",
+                s1Host.c_str(), s1Port, s2Host.c_str(), s2Port);
+
+    std::vector<std::uint8_t> rx1, rx2;
+    RunResult r1 = runOne(p1, "1/2", 0, rx1);
+    RunResult r2 = runOne(p2, "2/2", 100, rx2);
+
+    const std::string rx1Rel = std::string("received_") + toString(p1) + imgExt;
+    const std::string rx2Rel = std::string("received_") + toString(p2) + imgExt;
+    writeBinaryFile((outDir / rx1Rel).string(), rx1);
+    writeBinaryFile((outDir / rx2Rel).string(), rx2);
+
+    Table csv(resultColumns());
+    csv.addRow(resultRow(r1));
+    csv.addRow(resultRow(r2));
+    const fs::path csvPath = outDir / "comparison.csv";
+    csv.writeCsv(csvPath.string());
+
+    const std::string l1 = protoLabel(p1, r1.spec.arq.effectiveWindow());
+    const std::string l2 = protoLabel(p2, r2.spec.arq.effectiveWindow());
+
+    VisualCompareReportSpec rep;
+    rep.originalImageName = imgName;
+    rep.originalImageRel = origCopyRel;
+    rep.server1Addr = s1Host + ":" + std::to_string(s1Port);
+    rep.server2Addr = s2Host + ":" + std::to_string(s2Port);
+    rep.lossSource = cliLoss ? "terminal (--loss)" : "code default (src/config.hpp)";
+    rep.proto1 = {l1, toString(p1), rx1Rel, r1};
+    rep.proto2 = {l2, toString(p2), rx2Rel, r2};
+    const fs::path htmlPath = outDir / "report.html";
+    writeVisualCompareHtml(htmlPath.string(), rep);
+
+    std::printf("\n  %-22s %-10s %10s %12s %7s %6s %6s %8s %10s\n",
+                "protocol", "integrity", "time(ms)", "thrpt(kb/s)", "data_tx", "retx", "tmo", "effic.", "drop(D/A)");
+    auto printRow = [](const std::string& label, const RunResult& r) {
+        char dropBuf[32];
+        std::snprintf(dropBuf, sizeof(dropBuf), "%llu/%llu",
+                      (unsigned long long)r.chDataDropped, (unsigned long long)r.chAckDropped);
+        std::printf("  %-22s %-10s %10.1f %12.1f %7llu %6llu %6llu %7.1f%% %10s\n",
+                    label.c_str(), r.integrityPass ? "PASS" : "FAIL", r.transferMs, r.throughputKbps,
+                    (unsigned long long)r.dataTx, (unsigned long long)r.retransmissions,
+                    (unsigned long long)r.timeouts, r.efficiency * 100.0, dropBuf);
+    };
+    printRow(l1, r1);
+    printRow(l2, r2);
+
+    std::vector<std::pair<std::string, double>> bars = {
+        {l1, r1.throughputKbps},
+        {l2, r2.throughputKbps},
+    };
+    std::printf("\n%s\n", asciiBars(bars, "kbit/s", 36).c_str());
+
+    if (r1.completed && r2.completed && r1.throughputKbps > 0 && r2.throughputKbps > 0) {
+        if (r2.throughputKbps >= r1.throughputKbps)
+            std::printf("  Speedup : %s is %.2fx faster than %s at %.1f%% packet loss\n",
+                        l2.c_str(), r2.throughputKbps / r1.throughputKbps, l1.c_str(), loss * 100.0);
+        else
+            std::printf("  Speedup : %s is %.2fx faster than %s at %.1f%% packet loss\n",
+                        l1.c_str(), r1.throughputKbps / r2.throughputKbps, l2.c_str(), loss * 100.0);
+    }
+    std::printf("  Images  : %s , %s\n", (outDir / rx1Rel).string().c_str(), (outDir / rx2Rel).string().c_str());
+    std::printf("  Report  : %s\n", htmlPath.string().c_str());
+    std::printf("  CSV     : %s\n\n", csvPath.string().c_str());
+    return (r1.integrityPass && r2.integrityPass) ? 0 : 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -644,6 +907,9 @@ int main(int argc, char** argv) {
         }
         NetworkInit net;
         HighResTimerScope timer;
+        if (cmd == "compare") return cmdCompare(args);
+        if (cmd == "server-recv") return cmdServerRecv(args);
+        if (cmd == "server-send") return cmdServerSend(args);
         if (cmd == "run") return cmdRun(args);
         if (cmd == "sweep") return cmdSweep(args);
         if (cmd == "presets") return cmdPresets();

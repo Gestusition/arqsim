@@ -49,6 +49,23 @@ public:
             throw std::runtime_error("option --" + k + " expects a number, got '" + it->second + "'");
         return v;
     }
+    /// Probability in [0, 1): accepts either decimal ("0.05") or percentage ("5%").
+    double prob(const std::string& k, double def) const {
+        used_.insert(k);
+        auto it = opts_.find(k);
+        if (it == opts_.end()) return def;
+        std::string s = it->second;
+        bool isPct = false;
+        if (!s.empty() && s.back() == '%') {
+            isPct = true;
+            s.pop_back();
+        }
+        char* end = nullptr;
+        double v = std::strtod(s.c_str(), &end);
+        if (end == s.c_str() || *end != '\0')
+            throw std::runtime_error("option --" + k + " expects a probability (e.g. 0.05 or 5%), got '" + it->second + "'");
+        return isPct ? v / 100.0 : v;
+    }
     bool flag(const std::string& k) const {
         used_.insert(k);
         auto it = opts_.find(k);
