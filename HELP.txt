@@ -1,4 +1,4 @@
-arqsim 1.1.1 | Build and run guide
+arqsim 1.1.2 | Build and run guide
 ==================================
 
 Extract the entire ZIP. Open a terminal in the folder containing
