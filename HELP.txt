@@ -1,0 +1,53 @@
+arqsim 1.1.1 | Build and run guide
+==================================
+
+Extract the entire ZIP. Open a terminal in the folder containing
+CMakeLists.txt. Keep the assets directory in place. The only input is
+assets/NationalGeographic_2572187_16x9.avif (62,950 bytes).
+
+Requirements
+------------
+Use CMake 3.16 or newer, Ninja and a C++17 compiler (GCC 9+ or Clang 10+).
+Windows: In MSYS2 UCRT64, install the tools with
+  pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,ninja}
+Then use PowerShell with C:\msys64\ucrt64\bin on PATH.
+Ubuntu / Debian: sudo apt install build-essential cmake ninja-build
+macOS: Install Xcode Command Line Tools and run brew install cmake ninja.
+
+Build, test and transfer the sample
+-----------------------------------
+Run ONE of these commands. The launcher compiles the program, runs the
+tests and sends the image twice over local UDP. No second PC is needed.
+
+  Windows PowerShell    .\run.cmd -NoSweep -Loss 17 -NoOpen
+  Linux / macOS         sh ./run --no-sweep --loss 17 --no-open
+
+To perform the same steps manually with Ninja, run these commands:
+  cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+  cmake --build build --parallel
+  cd build
+  ctest --output-on-failure
+  cd ..
+
+Then run the command for your platform:
+  Windows PowerShell    .\build\arqsim.exe compare --loss 17 --out out/comparison
+  Linux / macOS         ./build/arqsim compare --loss 17 --out out/comparison
+
+Check the transfer
+------------------
+Open out/comparison/report.html in a browser with AVIF support. Look for
+PASS for both Stop-and-Wait and Go-Back-N. The two received files should
+match the input SHA-256:
+b06b9f61b3d7db14c4bd20ae2df467d08248d8c3d8cec2530d079aa4cfd82214
+
+Red tiles show earlier DATA losses. Clear "Show packet loss" to view the
+recovered images. In out/comparison/comparison.csv, check that completed
+and integrity are both 1 in each row. Timings vary across machines.
+
+For the full study in docs/REPORT.pdf, replace -NoSweep with -Preset all
+on Windows or --no-sweep with --preset all on Linux/macOS. The full study
+takes several minutes. The image comparison alone is enough for a demo.
+
+If a build tool is missing, check cmake --version, ninja --version and
+g++ --version (or clang++ --version). If binding fails, close any other
+arqsim instance using UDP ports 50000 or 50020 and try again.
