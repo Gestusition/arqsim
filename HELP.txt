@@ -17,12 +17,60 @@ macOS: Install Xcode Command Line Tools and run brew install cmake ninja.
 Build, test and transfer the sample
 -----------------------------------
 Run ONE of these commands. The launcher compiles the program, runs the
-tests and sends the image twice over local UDP. No second PC is needed.
+tests, sends the image twice over local UDP and runs 18 short experiments.
+No second PC is needed. Keep the terminal open for progress and the final
+protocol comparison. After a successful run, the HTML report opens in your
+default browser.
 
-  Windows PowerShell    .\run.cmd -NoSweep -Loss 17 -NoOpen
-  Linux / macOS         sh ./run --no-sweep --loss 17 --no-open
+  Windows PowerShell    .\run.cmd -Loss 17
+  Linux / macOS         sh ./run --loss 17
 
-To perform the same steps manually with Ninja, run these commands:
+Change packet loss at launch
+----------------------------
+Choose a new loss rate each time you run the launcher. No source edits
+are needed. The setting stays fixed during each quick demo. Replace 17
+with 0 for a loss-free baseline, 10 for 10% loss or 0.17 for 17% loss.
+Omit the loss option to use the default of 5%. For example, try 10%:
+
+  Windows PowerShell    .\run.cmd -Loss 10
+  Linux / macOS         sh ./run --loss 10
+
+The rate applies to both DATA packets and acknowledgements (ACKs) in the
+image comparison and all 18 quick runs. The terminal shows the selected
+rate and compares Stop-and-Wait, Go-Back-N and Selective Repeat at round
+trip times of 10 and 50 ms, with three repetitions per combination.
+
+Run the full study (1,025 runs)
+-------------------------------
+Allow several minutes for the six studies described in docs/REPORT.pdf.
+Use one of these commands from the same folder:
+
+  Windows PowerShell    .\run.cmd -Preset all -Loss 17
+  Linux / macOS         sh ./run --preset all --loss 17
+
+Here, 17% applies only to the initial image comparison. The six studies
+use their own predefined conditions to test window size and delay, ARQ
+protocols, modulation, retransmission timers, burst loss and negative
+acknowledgements. Watch the terminal for BEST OVERALL. The study results
+are saved under out/all/. The browser opens the image comparison after
+the full run succeeds.
+
+Check the transfer
+------------------
+If the browser does not open, or if you used the manual commands, open
+out/comparison/report.html in a browser with AVIF support. Look for
+PASS for both Stop-and-Wait and Go-Back-N. The two received files should
+match the input SHA-256:
+b06b9f61b3d7db14c4bd20ae2df467d08248d8c3d8cec2530d079aa4cfd82214
+
+Red tiles show earlier DATA losses. Clear "Show packet loss" to view the
+recovered images. In out/comparison/comparison.csv, check that completed
+and integrity are both 1 in each row. Timings vary across machines.
+
+Optional manual build and image comparison only
+------------------------------------------------
+This alternative skips the 18 experiments and saves the HTML report for
+manual viewing. Run these commands with Ninja:
   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build build --parallel
   cd build
@@ -33,21 +81,8 @@ Then run the command for your platform:
   Windows PowerShell    .\build\arqsim.exe compare --loss 17 --out out/comparison
   Linux / macOS         ./build/arqsim compare --loss 17 --out out/comparison
 
-Check the transfer
-------------------
-Open out/comparison/report.html in a browser with AVIF support. Look for
-PASS for both Stop-and-Wait and Go-Back-N. The two received files should
-match the input SHA-256:
-b06b9f61b3d7db14c4bd20ae2df467d08248d8c3d8cec2530d079aa4cfd82214
-
-Red tiles show earlier DATA losses. Clear "Show packet loss" to view the
-recovered images. In out/comparison/comparison.csv, check that completed
-and integrity are both 1 in each row. Timings vary across machines.
-
-For the full study in docs/REPORT.pdf, replace -NoSweep with -Preset all
-on Windows or --no-sweep with --preset all on Linux/macOS. The full study
-takes several minutes. The image comparison alone is enough for a demo.
-
+Troubleshooting
+---------------
 If a build tool is missing, check cmake --version, ninja --version and
 g++ --version (or clang++ --version). If binding fails, close any other
 arqsim instance using UDP ports 50000 or 50020 and try again.
