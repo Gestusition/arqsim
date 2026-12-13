@@ -17,12 +17,18 @@ macOS: Install Xcode Command Line Tools and run brew install cmake ninja.
 Build, test and transfer the sample
 -----------------------------------
 Run ONE of these commands. The launcher compiles the program, runs the
-tests and sends the image twice over local UDP. No second PC is needed.
+tests, sends the image twice over local UDP and runs 18 short experiments.
+No second PC is needed. Keep the terminal open for progress and the final
+protocol comparison. After a successful run, the HTML report opens in your
+default browser.
 
-  Windows PowerShell    .\run.cmd -NoSweep -Loss 17 -NoOpen
-  Linux / macOS         sh ./run --no-sweep --loss 17 --no-open
+  Windows PowerShell    .\run.cmd -Loss 17
+  Linux / macOS         sh ./run --loss 17
 
-To perform the same steps manually with Ninja, run these commands:
+Optional manual build and image comparison only
+------------------------------------------------
+This alternative skips the 18 experiments and saves the HTML report for
+manual viewing. Run these commands with Ninja:
   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
   cmake --build build --parallel
   cd build
@@ -35,7 +41,8 @@ Then run the command for your platform:
 
 Check the transfer
 ------------------
-Open out/comparison/report.html in a browser with AVIF support. Look for
+If the browser does not open, or if you used the manual commands, open
+out/comparison/report.html in a browser with AVIF support. Look for
 PASS for both Stop-and-Wait and Go-Back-N. The two received files should
 match the input SHA-256:
 b06b9f61b3d7db14c4bd20ae2df467d08248d8c3d8cec2530d079aa4cfd82214
@@ -44,9 +51,11 @@ Red tiles show earlier DATA losses. Clear "Show packet loss" to view the
 recovered images. In out/comparison/comparison.csv, check that completed
 and integrity are both 1 in each row. Timings vary across machines.
 
-For the full study in docs/REPORT.pdf, replace -NoSweep with -Preset all
-on Windows or --no-sweep with --preset all on Linux/macOS. The full study
-takes several minutes. The image comparison alone is enough for a demo.
+For the full study in docs/REPORT.pdf, use the following launcher commands
+instead of the quick demo. The full study takes several minutes.
+
+  Windows PowerShell    .\run.cmd -Preset all -Loss 17
+  Linux / macOS         sh ./run --preset all --loss 17
 
 If a build tool is missing, check cmake --version, ninja --version and
 g++ --version (or clang++ --version). If binding fails, close any other
