@@ -1,0 +1,421 @@
+% Adapted from the supplied Arel University machine.tex template.
+% Compile twice with pdfLaTeX. The bibliography and figure are included.
+\documentclass[12pt,oneside,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,graphicx,color}
+\usepackage[english]{babel}
+\usepackage{fancyhdr,url,array}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyfoot[C]{{\footnotesize Arel Üniversitesi, Müh. Mim Fak. Bilgisayar Mühendisliği. Türkoba Mahallesi, Erguvan Sokak, No:26, K 34537, Tepekent -- Büyükçekmece, İstanbul}}
+\fancyhead[L]{\includegraphics[height=1.1cm]{arel_logo.jpeg}}
+\fancyhead[R]{\thepage}
+\renewcommand{\headrulewidth}{0pt}
+\setlength{\parindent}{0cm}
+\setlength{\parskip}{\baselineskip}
+\addtolength{\voffset}{-1cm}
+\addtolength{\hoffset}{-1cm}
+\addtolength{\textwidth}{1.5cm}
+\addtolength{\headwidth}{1cm}
+\addtolength{\textheight}{2.8cm}
+\setlength{\headheight}{37pt}
+\addtolength{\topmargin}{-25pt}
+\setlength{\footskip}{37pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.24}
+\raggedbottom
+\title{Experimental Performance Analysis of Stop-and-Wait, Go-Back-N and Selective Repeat ARQ over UDP with a Modulation-Aware Channel}
+\author{Kıraç Polatkan\\230303054\\Bilgisayar Mühendisliği / Computer Engineering\\Computer Networks, Final Report}
+\date{13 December 2026}
+\begin{document}
+\maketitle
+\thispagestyle{fancy}
+\begin{abstract}
+How much extra traffic is worth sending to finish a file transfer sooner?
+ArqSim compares three automatic repeat request (ARQ) protocols over
+local UDP sockets. A C++17 channel emulator controls delay, loss, link
+rate and modulation. In 1,025 recorded trials, 935 transfers finished
+with the correct SHA-256 digest. The remaining 90 stalled under severe
+physical layer errors.
+
+At a round-trip time of 200 ms without loss, Go-Back-N with a window
+of 16 delivered 487 kbit/s against 39 kbit/s for Stop-and-Wait.
+At 20\% independent loss and a 50 ms round trip, Selective Repeat
+averaged 216 kbit/s against 132 kbit/s for Go-Back-N with the same
+eight-packet window. A separate image transfer illustrates why a
+protocol can finish sooner even when it retransmits more packets.
+\end{abstract}
+
+\newpage
+\section{Introduction}
+UDP gives an application a way to exchange datagrams without guaranteeing
+delivery or order \cite{udp}. When a sender stops receiving acknowledgements,
+it must decide how long to wait and which data to resend. An acknowledgement
+can itself disappear after the receiver has safely stored the data.
+
+The original project compared Stop-and-Wait (SW) and Go-Back-N (GBN)
+under controlled loss and delay. Adding Selective Repeat (SR) makes it
+possible to isolate the cost of discarding packets that arrive after a gap.
+The three protocols share the same packet format and link emulator
+\cite{networks,arq}.
+
+\subsection{What happens when packet 3 is lost?}
+Suppose the receiver has accepted packets 1 and 2. With SW, the sender
+waits for an acknowledgement of packet 3 before sending packet 4. This
+keeps receiver state small, but the link sits idle during most of a long
+round trip.
+
+GBN lets the sender continue through its window. The receiver discards
+packets beyond the gap and acknowledges the contiguous prefix. If packets
+4 through 8 arrive before packet 3 is recovered, the sender may have to
+send all six packets again.
+
+SR buffers packets 4 through 8 and acknowledges each separately. Once
+packet 3 arrives, the receiver can deliver the complete sequence. This
+saves transmissions at the cost of buffering and individual timers.
+
+\subsection{Questions tested}
+The first experiment asks how much of the link a window can fill.
+The next experiments ask when retransmissions consume that gain, how
+a timer should respond to queueing, and whether grouping losses into
+bursts changes the ranking. A final set of radio simulations tests how
+those choices interact with the number of bits carried by a symbol.
+
+\newpage
+\section{Procedure}
+\subsection{Experimental setup}
+The recorded study used Windows 11, local UDP sockets and eight parallel
+workers. The sender divides a 50,000-byte file into 50 payloads. Each
+datagram carries a 14-byte header. A forward queue schedules data and a
+reverse queue schedules acknowledgements (ACKs). Each direction accounts
+for serialization, propagation and loss.
+
+\begin{enumerate}
+\item Generate a repeatable input and set the window, round-trip time
+(RTT), loss model and timer policy. Reuse the repetition seed across
+protocols. Their different send patterns can still produce different losses.
+\item Send the file through the emulator. The receiver checks CRC-32,
+handles duplicates and assembles the payloads in sequence.
+\item Compare the received size and SHA-256 with the input. Record elapsed
+time, retransmissions, timeouts and integrity separately for each trial.
+\end{enumerate}
+
+\begin{table}[ht]
+\centering\small
+\caption{Recorded trials by study. The image demonstration is separate.}
+\begin{tabular}{l l r r}
+\hline
+Study & Main variables & Trials & Completed\\\hline
+Proposal & Window, RTT and loss &400&400\\
+Protocols & SW, GBN and SR &75&75\\
+Timers & Fixed and adaptive &80&80\\
+Feedback & Negative ACKs &80&80\\
+Burst loss & Loss pattern &120&120\\
+Modulation & Signal quality and scheme &270&180\\\hline
+Total &&1,025&935\\\hline
+\end{tabular}
+\end{table}
+
+Most configurations use five repetitions. The modulation study uses
+three. The tables report payload throughput in decimal kbit/s. For
+repeated runs, the 95\% confidence interval uses the sample standard
+deviation $s$ and $n$ repetitions, with half-width
+$t_{0.975,n-1}s/\sqrt{n}$. An aborted transfer is recorded separately
+from a completed transfer with an incorrect digest.
+
+\newpage
+\section{Theory}
+\subsection{How much data can be in flight?}
+Let $R$ be the link rate in bits per second, $L$ the frame length in bits,
+$D$ the propagation round trip and $N$ the sender window. Serializing
+one frame takes $T_s=L/R$. With negligible ACK serialization and no loss,
+the steady-state utilization estimates are \cite{networks}
+\begin{align}
+U_{\rm SW}&=\frac{T_s}{D+T_s},\label{eq:sw}\\
+U_{\rm GBN}&=\min\left(1,\frac{N T_s}{D+T_s}\right).\label{eq:gbn}
+\end{align}
+At 2 Mbit/s, a 1,014-byte frame takes 4.056 ms. For a 50 ms round trip,
+SW can use about 7.5\% of the link. A window of 16 can keep the link busy,
+but the sender still waits for the last ACK. For 50 frames on a saturated
+link, the finite-transfer estimate is
+\[
+  \frac{50T_s}{50T_s+D}=\frac{202.8}{252.8}\simeq 0.802.
+\]
+This distinction matters when comparing short transfers with
+Equation~\ref{eq:gbn}.
+
+\subsection{Recovery and frame errors}
+The fixed retransmission timeout (RTO) is $2D$. The adaptive timer uses
+a smoothed RTT and its variation following the estimator in RFC~6298
+\cite{rto}. It excludes ambiguous samples after retransmission
+\cite{karn}. Section~\ref{sec:fix} explains the project-specific changes.
+
+For independent bit errors with probability $p_b$, a frame fails with
+probability $P_f=1-(1-p_b)^L$. A useful approximation for choosing an
+$M$-ary modulation is to maximize $\log_2(M)(1-P_f)$ useful bits per
+symbol \cite{proakis}. This calculation omits feedback delays and
+retransmission costs. The experiments check where that approximation
+changes the preferred modulation.
+
+\newpage
+\section{Results}
+\subsection{Window size and round-trip delay}
+Table~\ref{tab:util} compares the measured fraction of link time used
+for data with the predictions in Equations~\ref{eq:sw} and~\ref{eq:gbn}.
+These runs used a fixed timeout and no packet loss.
+
+\begin{table}[ht]
+\centering\small
+\caption{Measured / predicted utilization by round-trip time.}
+\label{tab:util}
+\begin{tabular}{lrrrr}
+\hline
+Protocol & 10 ms & 50 ms & 100 ms & 200 ms\\\hline
+SW & .284 / .289 & .075 / .075 & .039 / .039 & .020 / .020\\
+GBN 4 & .951 / 1.00 & .285 / .300 & .149 / .156 & .076 / .080\\
+GBN 8 & .951 / 1.00 & .528 / .600 & .276 / .312 & .141 / .159\\
+GBN 16 & .951 / 1.00 & .801 / 1.00 & .481 / .624 & .247 / .318\\\hline
+\end{tabular}
+\end{table}
+
+At 10 ms all three windows reached the same utilization. Increasing the
+window past four brought little benefit because the link was already busy.
+At 50 ms, GBN with 16 slots reached 0.801, almost exactly the 0.802
+finite-transfer prediction. At 200 ms the largest window still left the
+link idle for much of the transfer.
+
+\begin{figure}[ht]
+\centering
+\setlength{\unitlength}{1pt}
+\begin{picture}(346,118)
+\put(0,101){\small Payload throughput at 200 ms RTT (kbit/s)}
+\put(0,76){\small SW}
+\put(0,54){\small GBN 4}
+\put(0,32){\small GBN 8}
+\put(0,10){\small GBN 16}
+\definecolor{bar}{rgb}{0.08,0.32,0.49}
+\newcommand{\ratebar}[3]{\put(63,#1){\textcolor{bar}{\rule{#2pt}{9pt}}\hspace{5pt}{\small #3}}}
+\ratebar{76}{18.82}{39.2}
+\ratebar{54}{72.19}{150.4}
+\ratebar{32}{133.82}{278.8}
+\ratebar{10}{233.66}{486.8}
+\end{picture}
+\caption{Loss-free throughput with different sender windows. All bars
+start at zero. The rate for GBN 16 was 12.4 times that of SW.}
+\label{fig:bars}
+\end{figure}
+
+At 50 ms the benefit of a large window shrank with increasing loss.
+GBN 16 delivered 1,580 kbit/s against 147 for SW with no loss. At 20\%
+loss the corresponding rates were 232 and 71 kbit/s. The next experiment
+holds the window size constant to examine what causes this change.
+
+\newpage
+\subsection{Independent and burst losses}
+With an adaptive timeout and a 50 ms round trip, GBN and SR each had eight
+window slots. Both directions had the same loss probability. Table~\ref{tab:loss}
+gives the mean useful data rate. The final columns count additional DATA
+transmissions per 50-packet file.
+
+\begin{table}[ht]
+\centering\small
+\caption{Throughput in kbit/s and mean retransmissions over five runs.}
+\label{tab:loss}
+\begin{tabular}{rrrrrrr}
+\hline
+&\multicolumn{3}{c}{Throughput}&\multicolumn{3}{c}{Retransmissions}\\
+Loss &SW&GBN&SR&SW&GBN&SR\\\hline
+0\% &147&1040&1041&0&0&0\\
+1\% &141&854&774&1.6&5.4&1.6\\
+5\% &129&520&500&5.4&21.8&5.4\\
+10\% &107&267&333&12.4&55.8&12.4\\
+20\% &65&132&216&29.8&101.0&29.8\\\hline
+\end{tabular}
+\end{table}
+
+At 10\% loss, GBN sent about 4.5 times as many retries as SR. SR kept
+useful packets received beyond a gap. At 20\% loss, its mean throughput
+was 64\% higher. The 95\% intervals of $216\pm70$ and $132\pm65$ kbit/s
+overlap, so the observed difference is an estimate from these trials.
+
+\subsection{What changes when losses cluster?}
+The burst experiment used a Gilbert--Elliott channel with a mean burst
+length of four packets \cite{gilbert,elliott}. At the same 10\% average
+loss, SW fell from 107 to 28 kbit/s. Several retries of one packet could
+land inside the same burst, doubling the timeout repeatedly.
+
+GBN rose from 267 to 563 kbit/s. One recovery could cover several losses
+in the same window, reducing the mean retry count from about 56 to 19.
+SR rose from 332 to 454 kbit/s in this separate study. The loss percentage
+alone therefore gives an incomplete picture of the time spent recovering.
+
+\newpage
+\subsection{Timeout policy and negative acknowledgements}
+At 5\% loss and a window of 16, a full window takes about 65 ms to
+serialize. With a 10 ms round trip, a fixed 20 ms timer can expire
+while frames are still queued. The adaptive timer learns the longer
+delay. Table~\ref{tab:rto} shows how its advantage depends on RTT.
+
+\begin{table}[ht]
+\centering\small
+\caption{Mean throughput in kbit/s for the two timeout policies.}
+\label{tab:rto}
+\begin{tabular}{rrrrr}
+\hline
+RTT (ms)&GBN fixed&GBN adaptive&SR fixed&SR adaptive\\\hline
+10&634&956&816&1037\\
+25&1060&842&1177&883\\
+50&746&631&724&620\\
+100&424&400&389&393\\\hline
+\end{tabular}
+\end{table}
+
+At 10 ms, adapting the timer reduced GBN retries from 232 to about 29
+per transfer. At 50 ms, the fixed timer performed better for both
+protocols. Its preset delay already allowed for much of the queue, and
+the adaptive policy sometimes waited longer to recover a lost packet.
+
+A negative acknowledgement (NAK) allows the receiver to report a gap
+before the timer expires. With eight slots, 100 ms RTT and 10\% loss,
+GBN timeouts fell from 7.6 to 1.4 per transfer. Throughput rose from
+149 to 254 kbit/s. SR gained less, from 197 to 208 kbit/s, because its
+individual acknowledgements already identify which packets arrived.
+
+\subsection{Physical layer}
+At one million symbols per second, BPSK, QPSK, 16-QAM and 64-QAM
+carry 1, 2, 4 and 6 Mbit/s respectively. The emulator adds white Gaussian
+noise before demodulation. Independent packet drops were disabled for
+this study. With 8,112 bits per frame and $p_b=0.002$, the probability
+of receiving the entire frame intact is below one in a million.
+All 90 incomplete trials occurred in this study.
+
+\newpage
+\subsection{Choosing a modulation scheme}
+At 12 dB the adaptive modulation algorithm selected QPSK. GBN delivered
+202 kbit/s with this choice, while fixed BPSK delivered 939 kbit/s.
+The model underestimated the recovery cost close to the threshold
+where a frame starts to survive. By 15 dB, QPSK delivered 1,793 kbit/s.
+
+\begin{table}[ht]
+\centering\small
+\caption{Adaptive modulation at 20 ms RTT with a 16-packet window.
+Rates are in kbit/s.}
+\begin{tabular}{rlrr}
+\hline
+SNR (dB)&Scheme&GBN&SR\\\hline
+9&BPSK&154&261\\
+12&QPSK&202&465\\
+15&QPSK&1793&1793\\
+21&16-QAM&2775&2962\\
+27&64-QAM&3891&4011\\
+30&64-QAM&4544&4393\\\hline
+\end{tabular}
+\end{table}
+
+\subsection{Recovering the submitted image}
+The separate demonstration sent the 62,950-byte AVIF in 63 packets
+over a 2 Mbit/s loopback link. Both directions used 17\% independent loss,
+a 50 ms round trip and seed 2026. Each protocol ran once.
+
+\begin{table}[ht]
+\centering\small
+\caption{One Windows image transfer per protocol, with adaptive timers.}
+\begin{tabular}{lrrrrl}
+\hline
+Protocol & Seconds & kbit/s & Retries & Timeouts & SHA-256\\\hline
+SW &8.13&61.9&32&32&Match\\
+GBN 8 &2.53&198.7&87&11&Match\\\hline
+\end{tabular}
+\end{table}
+
+GBN sent 55 more retries yet finished 3.21 times as fast because it
+kept several packets in flight. The two received files matched the
+original byte for byte. The HTML report marks previously dropped DATA
+sequences in file order. Turning off the overlay reveals the recovered
+image. The tiles locate events in the byte stream, so they cannot
+identify individual damaged pixels in a compressed image.
+
+\newpage
+\section{Remarks and Recommendations}
+\subsection{Implementation challenges and solutions}
+\label{sec:fix}
+\textbf{Windows timer precision.}
+The socket wait could add approximately 15 ms to a scheduled delivery.
+For a 10 ms path this could trigger a timeout by itself. The emulator
+now uses a short busy wait near the delivery deadline. This consumes CPU
+time, so delivery lateness remains an important diagnostic when several
+experiments share a host.
+
+\textbf{Backoff after a window retransmission.}
+After GBN retransmitted a whole window, no unambiguous RTT sample
+remained. The timeout could keep growing across unrelated losses. The
+sender now clears exponential backoff when an ACK advances the window.
+The adaptive timer also starts from three times the configured RTT to
+avoid a one-second initial wait dominating a short file.
+
+\textbf{Selective Repeat on a slow link.}
+A timer started when a frame entered a queue could expire before the
+frame left it. Re-arming timers as the window base advances reduced
+spurious retransmissions from 35 to zero in the recorded BPSK debugging
+case. Throughput rose from 560 to 939 kbit/s.
+
+\subsection{Limits and next experiments}
+The trials shared a host, used short transfers and simulated an uncoded
+radio channel. Scheduler delays can vary by operating system. When
+repeating the study on macOS, check the \texttt{late\_mean\_ms} column
+before comparing rates across machines. More repetitions would narrow
+the wide intervals observed under loss.
+
+For a long, reliable path, first increase the window until it covers the
+round trip. Where losses are frequent and receiver memory is available,
+test SR against GBN using both useful throughput and retry counts.
+Longer files would reduce the influence of the last ACK. A changing
+signal level would also test whether adaptive modulation can respond
+quickly enough to maintain goodput.
+
+\newpage
+\subsection{Reproducing the experiments}
+From the extracted project root, run one command for your platform.
+The quick demo performs the image comparison and 18 trials. Change
+17 to set the loss percentage at launch.
+\begin{verbatim}
+Windows       .\run.cmd -Loss 17
+Linux/macOS   sh ./run --loss 17
+\end{verbatim}
+For the full study, use the following commands. The loss option affects
+the initial image comparison. Each study then uses its own settings.
+\begin{verbatim}
+Windows       .\run.cmd -Preset all -Loss 17
+Linux/macOS   sh ./run --preset all --loss 17
+\end{verbatim}
+The launcher opens \path{out/comparison/report.html} after success.
+The full study writes its tables under \path{out/all/}. The original
+measurements are in the repository's \path{results/} directory
+\cite{repo}. Timing varies by machine.
+
+\begingroup
+\small
+\setlength{\parskip}{0pt}
+\begin{thebibliography}{9}
+\setlength{\itemsep}{4pt}
+\bibitem{udp} J. Postel, \emph{User Datagram Protocol}, RFC 768, 1980.
+\bibitem{networks} J. F. Kurose and K. W. Ross, \emph{Computer Networking:
+A Top-Down Approach}, 8th ed., Pearson, 2021.
+\bibitem{arq} S. Lin, D. J. Costello Jr. and M. J. Miller,
+Automatic-repeat-request error-control schemes, \emph{IEEE Communications
+Magazine}, vol. 22, no. 12, pp. 5--17, 1984.
+\bibitem{rto} V. Paxson, M. Allman, J. Chu and M. Sargent,
+\emph{Computing TCP's Retransmission Timer}, RFC 6298, 2011.
+\bibitem{karn} P. Karn and C. Partridge, Improving round-trip time
+estimates in reliable transport protocols, \emph{SIGCOMM}, 1987.
+\bibitem{proakis} J. G. Proakis and M. Salehi, \emph{Digital Communications},
+5th ed., McGraw-Hill, 2008.
+\bibitem{gilbert} E. N. Gilbert, Capacity of a burst-noise channel,
+\emph{Bell System Technical Journal}, vol. 39, 1960.
+\bibitem{elliott} E. O. Elliott, Estimates of error rates for codes on
+burst-noise channels, \emph{Bell System Technical Journal}, vol. 42, 1963.
+\bibitem{repo} K. Polatkan, \emph{ArqSim}, v1.1.1, C++ source and
+experiment data. \url{https://github.com/Gestusition/arqsim}
+\end{thebibliography}
+\endgroup
+\end{document}

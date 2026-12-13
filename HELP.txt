@@ -86,3 +86,17 @@ Troubleshooting
 If a build tool is missing, check cmake --version, ninja --version and
 g++ --version (or clang++ --version). If binding fails, close any other
 arqsim instance using UDP ports 50000 or 50020 and try again.
+
+Rebuild the report (optional)
+-----------------------------
+Open docs/REPORT.pdf to read the report. LaTeX is only needed to rebuild it.
+Keep REPORT.tex and arel_logo.jpeg together. With pdfLaTeX installed
+(TeX Live, MiKTeX or MacTeX), run these commands from the project root:
+
+  cd docs
+  pdflatex -halt-on-error REPORT.tex
+  pdflatex -halt-on-error REPORT.tex
+  cd ..
+
+The second pass resolves citations and cross-references. The tables,
+figure and bibliography are in REPORT.tex. No BibTeX step is needed.
